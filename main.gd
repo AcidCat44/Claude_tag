@@ -1079,7 +1079,7 @@ func _build_computer() -> void:
 	_clickable(-0.69, 0.855, 0.22, 0.07, "page", "CMD")
 	# icons down the left
 	var icon_colours := [Color(0.95, 0.8, 0.3), Color(0.9, 0.95, 1.0), Color(0.9, 0.3, 0.6), Color(0.3, 0.8, 0.4),
-		Color(0.9, 0.55, 0.2), Color(0.95, 0.75, 0.6), Color(0.08, 0.08, 0.08)]
+		Color(0.9, 0.55, 0.2), Color(0.95, 0.75, 0.6), Color(0.08, 0.08, 0.08), Color(0.6, 0.35, 0.85)]
 	for i in PAGES.size():
 		var y := 1.6 - i * 0.104
 		_rect(-0.745, y, 0.055, 0.055, -0.006, icon_colours[i])
