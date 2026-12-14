@@ -7,6 +7,8 @@ func _initialize() -> void:
 func run() -> void:
 	var game = load("res://main.tscn").instantiate()
 	root.add_child(game)
+	await physics_frame
+	await physics_frame
 	var camera := Camera3D.new()
 	camera.fov = 90
 	root.add_child(camera)
