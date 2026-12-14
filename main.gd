@@ -1526,7 +1526,7 @@ func _critter(material: Material) -> Node3D:
 		# half of the mouth: together they make a sideways 3
 		for k in 11:
 			var a := PI + PI * k / 10.0
-			var x := side * 0.036 + cos(a) * 0.036
+			var x: float = side * 0.036 + cos(a) * 0.036
 			var y := 0.685 + sin(a) * 0.038
 			var z := 0.022 + sqrt(0.0625 - x * x - (y - 0.74) * (y - 0.74))
 			_ball(0.01, black, Vector3(x, y, z), root)
