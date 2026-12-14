@@ -18,9 +18,15 @@ func run() -> void:
 	var game = load("res://main.tscn").instantiate()
 	root.add_child(game)
 	game.bots_on = false
-	game.dev = false
 	game._reset_round()
+	await ticks(30)
+	game._teleport(game.SKY + Vector3(0, 0.75, 8))
+	game.tutorial_done = false
+	await ticks(60)
+	expect(game.player.position.y > 40.0 and game.player.position.y < 41.5, "the tutorial room has a floor")
+	game._press("finish_tutorial", null)
 	await ticks(90)
+	expect(game.tutorial_done and game.player.position.y < 10.0, "finishing the tutorial goes to the stump")
 	var rest: float = game.player.position.y - game.HIGH
 	expect(rest > 0.6 and rest < 0.85, "player rests on the floor (%.2f)" % rest)
 
@@ -107,6 +113,12 @@ func run() -> void:
 		game._press("letter", digit)
 	expect(game._code() == "149", "typing 149 sets the colour code")
 	game.worn = []
+	game.owned = []
+	game.trying = []
+	game._press("wear", "CROWN")
+	expect(game.worn.is_empty(), "cannot wear what you have not claimed")
+	for item in ["TOP HAT", "CROWN", "GLASSES"]:
+		game.owned.append(item)
 	game._press("wear", "TOP HAT")
 	game._press("wear", "CROWN")
 	game._press("wear", "GLASSES")
@@ -117,12 +129,29 @@ func run() -> void:
 	game._turn(PI / 4.0)
 	expect(head.distance_to(game.camera.global_position) < 0.01, "turning keeps your head in place")
 
-	for spot in [Vector3(-34, game.HIGH + 1.5, 0), Vector3(30, 1.5, 0)]:
-		game.player.position = spot
-		game.player.velocity = Vector3.ZERO
-		await ticks(90)
-		var above: float = game.player.position.y - (spot.y - 1.5)
-		expect(above > 0.5 and above < 1.2, "solid ground at x=%d" % spot.x)
+	game.worn = []
+	game.owned = []
+	game._press("try", "PARTY HAT")
+	expect(game.owned.is_empty() and game.fitting.get_node("Gear").get_child_count() == 1, "trying on shows on the mirror cat")
+	game._press("claim", null)
+	expect(game.owned == ["PARTY HAT"] and game.worn == ["PARTY HAT"], "CLAIM gives you the item")
+
+	for outside in [Vector3(60, 3, 0), Vector3(0, 30, 0), Vector3(-36.0, game.HIGH + 1.0, 25)]:
+		game._teleport(game.STUMP_AT + Vector3(0, game.HIGH + 0.75, 0))
+		await ticks(5)
+		var safe: Vector3 = game.player.position
+		game.player.position = outside
+		await ticks(2)
+		expect(game.player.position.distance_to(safe) < 1.0, "out of bounds at %s puts you back" % outside)
+
+	# hurl yourself at walls and the sky
+	for push in [Vector3(60, 8, 0), Vector3(0, 60, 0), Vector3(-30, 5, 40)]:
+		game._teleport(Vector3(20, 1, 0))
+		await ticks(5)
+		for i in 200:
+			game.player.velocity = push
+			await ticks(1)
+		expect(game._in_bounds(game.camera.global_position), "cannot escape going %s" % push)
 
 	# push yourself from the stump through the back door into the city
 	game.player.position = game.STUMP_AT + Vector3(0, game.HIGH + 0.75, 0)
@@ -132,6 +161,13 @@ func run() -> void:
 		await ticks(1)
 	await ticks(30)
 	expect(game.player.position.x < -game.ARENA - 1.0 and game.player.position.y > game.HIGH, "stump leads into the city (%s)" % game.player.position)
+	game._press("mode", 1)
+	await ticks(5)
+	expect(game.area == game.Area.CITY and game._mode_now() == "CASUAL" and not game.in_round and not game.music.playing, "city is always casual")
+	expect(game.bots[0].position.x < -game.ARENA and game.bots[0].visible, "bots follow you to the city")
+	game._teleport(Vector3(10, 1, 10))
+	await ticks(5)
+	expect(game.bots[0].position.x > -game.ARENA and game.in_round, "bots follow you back and the round starts")
 
 	# a pretend tracked hand
 	var tracker := XRHandTracker.new()
@@ -159,16 +195,4 @@ func run() -> void:
 	await ticks(2)
 	expect(not game.use_hands and not game.hands[0].visible, "hand tracking can be switched off on the PC")
 
-	game._press("page", "DEV")
-	for letter in "WRONGCODE1":
-		game._press("letter", letter)
-	game._press("enter", null)
-	game._press("option", 0)
-	expect(not game.dev and game.player.position.y < 30.0, "wrong passcode stays out")
-	game.dev = true
-	game._press("option", 0)
-	await ticks(60)
-	expect(game.player.position.y > 40.0 and game.player.position.y < 41.5, "dev room has a floor")
-	game._press("dev_exit", null)
-	expect(game.player.position.y < 10.0, "dev room exit returns to the stump")
 	quit(1 if failed else 0)

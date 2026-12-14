@@ -7,7 +7,12 @@ const HAND_RADIUS := 0.08
 const MAX_SPEED := 7.5
 const LAUNCH := 1.15
 const BOT_SPEED := 2.4
-const ARENA := 24.0
+const ARENA := 36.0
+const CITY_LONG := 34.0
+const CITY_HALF := 16.0
+const CEILING := 16.0
+const SKY := Vector3(0, 40, 0)     # the tutorial room, above everything
+enum Area { FOREST, CITY, SKY_ROOM }
 const STUMP := 4.0          # inner radius of the clubhouse
 const SAFE := 4.7           # no tagging closer to the middle than this
 const HIGH := 5.0           # height of the stump floor
@@ -38,16 +43,13 @@ const COLOURS: Array[Color] = [Color(0.85, 0.47, 0.34), Color(0.9, 0.15, 0.15), 
 	Color(0.2, 0.75, 0.3), Color(0.15, 0.45, 0.9), Color(0.6, 0.3, 0.85), Color(0.95, 0.95, 0.95), Color(0.12, 0.12, 0.12)]
 const MODES := ["TAG", "INFECTION", "CASUAL"]
 const ROUND_TIME := 90.0    # infection: last this long and the survivors win
-const PAGES := ["ROOM", "NAME", "COLOUR", "MODE", "TURN", "MOVEMENT", "SETTINGS", "DEV"]
+const PAGES := ["ROOM", "NAME", "COLOUR", "MODE", "TURN", "MOVEMENT", "SETTINGS"]
 const TURNS := ["SNAP", "SMOOTH", "OFF"]
 const ITEMS := ["TOP HAT", "PARTY HAT", "CROWN", "GLASSES", "BOW TIE", "HEADPHONES"]
 const HATS := ["TOP HAT", "PARTY HAT", "CROWN"]
 const CODES := [["ORANGE", "852"], ["BLACK", "111"], ["WHITE", "999"], ["PINK", "967"], ["BLUE", "148"], ["GREEN", "274"]]
 const STUMP_AT := Vector3(-ARENA + STUMP + 0.4, 0, 0)    # against the city-side wall
-const DEV_AT := Vector3(0, 40, 0)
 const BOT_NAMES := ["MITTENS", "MOSS", "BEAN", "BISCUIT", "PEPPER", "SOCKS", "WAFFLES", "PUDDING", "NOODLE"]
-# Sideloaded apps can't check Meta usernames, so the dev room uses a passcode (stored scrambled)
-const DEV_HASH := "a5050b697d4304f48a146f6438f93add50f5d741ce69c0f6d3ec67caea78958e"
 const HAND_TRACKERS: Array[StringName] = [&"/user/hand_tracker/left", &"/user/hand_tracker/right"]
 
 var player: CharacterBody3D
@@ -92,10 +94,13 @@ var mirrors: Array[Node3D] = []
 var code_texts: Array[Label3D] = []
 var bots_on := false
 var bot_count := 4
-var dev := false
-var dev_typed := ""
-var fly := false
-var super_speed := false
+var owned: Array = []        # claimed at the store
+var trying: Array = []       # tried on, not claimed yet
+var tutorial_done := false
+var area := Area.FOREST
+var last_good := Vector3.ZERO
+var fitting: Node3D          # the store's try-on cat
+var wardrobe: Array = []     # [item, button] pairs inside the stump
 var music: AudioStreamPlayer
 var hand_mode := [false, false]
 var last_rel: Array = [null, null]
@@ -128,7 +133,6 @@ func _ready() -> void:
 	add_child(music)
 	_build_world()
 	_build_stump()
-	_build_dev_room()
 	_build_player()
 	_build_bots()
 	_apply_settings()
@@ -146,7 +150,8 @@ func _load_settings() -> void:
 		worn = Array(file.get_value("player", "worn", []))
 		bots_on = bool(file.get_value("player", "bots", false))
 		bot_count = clampi(int(file.get_value("player", "bot_count", 4)), 1, BOT_NAMES.size())
-		dev = bool(file.get_value("player", "dev", false))
+		owned = Array(file.get_value("player", "owned", worn.duplicate()))
+		tutorial_done = bool(file.get_value("player", "tutorial_done", false))
 
 func _code() -> String:
 	return "%d%d%d" % rgb
@@ -182,16 +187,21 @@ func _apply_settings() -> void:
 	match page:
 		"SETTINGS":
 			screen_text.text = "BOTS: %s\nAMOUNT: %d\n\nOPTION 1 = ON / OFF\nPRESS 1 TO 9 FOR AMOUNT" % ["ON" if bots_on else "OFF", bot_count]
-		"DEV":
-			if dev:
-				screen_text.text = "DEV ACCESS: YES\n\nOPTION 1 = GO TO DEV ROOM"
-			else:
-				screen_text.text = "DEV ROOM LOCKED\n\nTYPE THE PASSCODE\n%s\nTHEN PRESS ENTER" % "*".repeat(dev_typed.length())
 	for label in code_texts:
 		label.text = "YOUR CODE: %s" % _code()
 	for cat in [preview] + mirrors:
 		cat.get_node("Tag").text = player_name
-		_dress(cat)
+		_dress(cat, worn)
+	var shown := worn.duplicate()
+	for item in trying:
+		if item in HATS:
+			for hat in HATS:
+				shown.erase(hat)
+		shown.append(item)
+	fitting.get_node("Tag").text = "TRYING ON" if not trying.is_empty() else player_name
+	_dress(fitting, shown)
+	for pair in wardrobe:
+		pair[1].visible = pair[0] in owned
 	var file := ConfigFile.new()
 	file.set_value("player", "name", player_name)
 	file.set_value("player", "code", _code())
@@ -201,7 +211,8 @@ func _apply_settings() -> void:
 	file.set_value("player", "worn", worn)
 	file.set_value("player", "bots", bots_on)
 	file.set_value("player", "bot_count", bot_count)
-	file.set_value("player", "dev", dev)
+	file.set_value("player", "owned", owned)
+	file.set_value("player", "tutorial_done", tutorial_done)
 	file.save("user://settings.cfg")
 
 func _press(action: String, value: Variant) -> void:
@@ -211,6 +222,8 @@ func _press(action: String, value: Variant) -> void:
 		"arrow":
 			page = PAGES[posmod(PAGES.find(page) + value, PAGES.size())]
 		"wear":
+			if not value in owned:
+				return
 			if value in worn:
 				worn.erase(value)
 			else:
@@ -226,32 +239,38 @@ func _press(action: String, value: Variant) -> void:
 				if value.is_valid_int() and value != "0":
 					bot_count = int(value)
 					_reset_round()
-			elif page == "DEV":
-				if dev_typed.length() < 10:
-					dev_typed += value
 			elif page == "NAME" and player_name.length() < 12:
 				player_name += value
 			elif page == "ROOM" and typed.length() < 4:
 				typed += value
 		"delete":
-			if page == "DEV":
-				dev_typed = dev_typed.left(-1)
 			if page == "NAME":
 				player_name = player_name.left(-1)
 			elif page == "ROOM":
 				typed = typed.left(-1)
-		"dev_exit":
+		"try":
+			if value in trying:
+				trying.erase(value)
+			else:
+				if value in HATS:
+					for hat in HATS:
+						trying.erase(hat)
+				trying.append(value)
+		"claim":
+			for item in trying:
+				if not item in owned:
+					owned.append(item)
+				if not item in worn:
+					_press("wear", item)
+			trying.clear()
+		"clear_try":
+			trying.clear()
+		"finish_tutorial":
+			tutorial_done = true
 			_teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
-		"dev_fly":
-			fly = not fly
-		"dev_speed":
-			super_speed = not super_speed
 		"enter":
 			if page == "MOVEMENT":
 				use_hands = not use_hands
-			elif page == "DEV" and not dev:
-				dev = dev_typed.sha256_text() == DEV_HASH
-				dev_typed = ""
 			if page == "ROOM" and typed.length() == 4:
 				_press("lobby", typed)
 		"lobby":             # an empty code means public
@@ -272,8 +291,7 @@ func _press(action: String, value: Variant) -> void:
 			elif page == "SETTINGS" and value == 0:
 				bots_on = not bots_on
 				_reset_round()
-			elif page == "DEV" and value == 0 and dev:
-				_teleport(DEV_AT + Vector3(0, 0.75, 0))
+
 		"colour":
 			_set_code(value)
 		"mode":
@@ -455,20 +473,24 @@ func _build_world() -> void:
 	add_child(world)
 
 	_block(Vector3(0, -0.5, 0), Vector3(ARENA * 2, 1, ARENA * 2), Color(0.2, 0.36, 0.16), 0.0, "grass")
+	var hedge := Color(0.16, 0.24, 0.15)
 	for side in [-1.0, 1.0]:
-		_block(Vector3(0, 5, side * ARENA), Vector3(ARENA * 2, 10, 1), Color(0.16, 0.24, 0.15))
-		# +x has a gap for the tutorial
-		_block(Vector3(ARENA, 5, side * (ARENA + 2.5) / 2.0), Vector3(1, 10, ARENA - 2.5), Color(0.16, 0.24, 0.15))
-		# -x is taller, and open above where the stump meets the city
-		_block(Vector3(-ARENA, 7, side * (ARENA + 4.4) / 2.0), Vector3(1, 14, ARENA - 4.4), Color(0.16, 0.24, 0.15))
-	_block(Vector3(-ARENA - 0.5, (HIGH - 1.0) / 2.0, 0), Vector3(1, HIGH - 1.0, 9), Color(0.16, 0.24, 0.15))
+		_block(Vector3(0, CEILING / 2.0, side * (ARENA + 0.5)), Vector3(ARENA * 2 + 4, CEILING, 2), hedge)
+		# -x is open where the stump meets the city
+		_block(Vector3(-ARENA, CEILING / 2.0, side * (ARENA + 4.4) / 2.0), Vector3(1, CEILING, ARENA - 4.4), hedge)
+		# closes the gaps either side of the city door
+		_block(Vector3(-ARENA, HIGH + 0.9, side * 2.95), Vector3(0.5, 3.8, 3.2), hedge)
+	_block(Vector3(ARENA + 0.5, CEILING / 2.0, 0), Vector3(2, CEILING, ARENA * 2 + 4), hedge)
+	_block(Vector3(-ARENA - 0.5, (HIGH - 1.0) / 2.0, 0), Vector3(1, HIGH - 1.0, 9), hedge)
+	_block(Vector3(-ARENA, (HIGH + 2.8 + CEILING) / 2.0, 0), Vector3(0.6, CEILING - HIGH - 2.8, 9.2), hedge)
+	_barrier(Vector3(0, CEILING + 0.5, 0), Vector3(ARENA * 2, 1, ARENA * 2))
 
 	var random := RandomNumberGenerator.new()
 	random.seed = 2026
 	var bark := Color(0.34, 0.23, 0.14)
 	var placed: Array[Vector2] = []
 	var tries := 0
-	while placed.size() < 34 and tries < 2000:
+	while placed.size() < 70 and tries < 5000:
 		tries += 1
 		var spot := Vector2(random.randf_range(-ARENA + 2, ARENA - 2), random.randf_range(-ARENA + 2, ARENA - 2))
 		if spot.distance_to(Vector2(STUMP_AT.x, 0)) < 8.0 or spot.length() < 3.0 or absf(spot.y) < 3.5 or placed.any(func(p): return p.distance_to(spot) < 4.5):
@@ -489,9 +511,9 @@ func _build_world() -> void:
 			var up := random.randf_range(1.6, 3.5)
 			_block(base + out * (radius + 0.7) + Vector3.UP * up, Vector3(0.5, 0.25, 1.6), bark, turn)
 	# rocks and fallen logs to jump off
-	for i in 18:
-		var angle := i * TAU / 18.0 + random.randf_range(-0.15, 0.15)
-		var spot := Vector3(sin(angle), 0, cos(angle)) * random.randf_range(8.0, 20.0)
+	for i in 40:
+		var angle := i * TAU / 40.0 + random.randf_range(-0.15, 0.15)
+		var spot := Vector3(sin(angle), 0, cos(angle)) * random.randf_range(8.0, ARENA - 3.0)
 		if spot.distance_to(STUMP_AT) < 7.5:
 			continue
 		if i % 2 == 0:
@@ -522,78 +544,157 @@ func _sign(words: String, pos: Vector3, turn: float, size := 0.0035) -> Label3D:
 	_panel(board, Vector3(0, -pos.y / 2.0, -0.05), Vector3(0.1, pos.y, 0.08), Color(0.3, 0.2, 0.12))
 	return label
 
-func _build_city() -> void:
-	var centre := -ARENA - 11.0
-	_block(Vector3(centre, -0.5, 0), Vector3(22, 1, 24), Color(0.5, 0.5, 0.52), 0.0, "rock")
-	_panel(build_root, Vector3(centre, 0.01, 0), Vector3(22, 0.02, 4), Color(0.16, 0.16, 0.18))
-	for i in 9:
-		_panel(build_root, Vector3(-ARENA - 2.0 - i * 2.3, 0.03, 0), Vector3(1.0, 0.01, 0.15), Color(0.95, 0.85, 0.3))
-	_block(Vector3(-ARENA - 22.0, 5, 0), Vector3(1, 10, 24), Color(0.35, 0.3, 0.4), 0.0, "brick")
-	for side in [-1.0, 1.0]:
-		_block(Vector3(centre, 5, side * 12.0), Vector3(22, 10, 1), Color(0.35, 0.3, 0.4), 0.0, "brick")
-		var colours := [Color(0.7, 0.3, 0.25), Color(0.3, 0.45, 0.65), Color(0.75, 0.62, 0.35), Color(0.4, 0.55, 0.4)]
-		for i in 4:
-			var x := -ARENA - 3.5 - i * 4.8
-			var height := 3.5 + ((i * 3 + int(side > 0) * 2) % 5)
-			_block(Vector3(x, height / 2.0, side * 8.5), Vector3(3.8, height, 3.0), colours[i], 0.0, "brick")
-			for row in int(height / 1.5):
-				for column in 3:
-					_panel(build_root, Vector3(x - 1.1 + column * 1.1, 1.1 + row * 1.4, side * 6.98), Vector3(0.6, 0.7, 0.04), Color(1.0, 0.9, 0.55))
-		for i in 3:
-			var post := Vector3(-ARENA - 5.0 - i * 6.0, 0, side * 2.8)
-			_trunk(post, 0.08, 2.8, Color(0.15, 0.15, 0.17))
-			_ball(0.2, _material(Color(1.0, 0.95, 0.7)), post + Vector3.UP * 2.95, build_root)
-	_sign("CITY\nfree cosmetics", Vector3(-ARENA - 1.6, 1.9, 3.2), PI / 2.0)
-	_build_stand(Vector3(-ARENA - 14.0, 0, 0), PI / 2.0)
+# solid but invisible
+func _barrier(pos: Vector3, size: Vector3) -> void:
+	_block(pos, size, Color.BLACK)
+	var body := build_root.get_child(build_root.get_child_count() - 1)
+	(body.get_child(1) as MeshInstance3D).visible = false
 
-func _build_stand(pos: Vector3, turn: float) -> void:
+func _build_city() -> void:
+	var west := -ARENA - CITY_LONG
+	var centre := -ARENA - CITY_LONG / 2.0
+	var wall := Color(0.24, 0.22, 0.32)
+	_block(Vector3(centre, -0.5, 0), Vector3(CITY_LONG, 1, CITY_HALF * 2), Color(0.5, 0.5, 0.52), 0.0, "rock")
+	_block(Vector3(west - 0.5, 7, 0), Vector3(2, 14, CITY_HALF * 2 + 2), wall, 0.0, "brick")
+	for side in [-1.0, 1.0]:
+		_block(Vector3(centre, 7, side * (CITY_HALF + 0.5)), Vector3(CITY_LONG + 2, 14, 2), wall, 0.0, "brick")
+	_barrier(Vector3(centre, 12.5, 0), Vector3(CITY_LONG, 1, CITY_HALF * 2))
+
+	# buildings to climb, with ledges and lit windows
+	var colours := [Color(0.62, 0.27, 0.22), Color(0.27, 0.4, 0.58), Color(0.72, 0.58, 0.32), Color(0.36, 0.5, 0.38), Color(0.5, 0.36, 0.55)]
+	for side in [-1.0, 1.0]:
+		for i in 4:
+			var x := -ARENA - 4.5 - i * 5.4
+			var height := 4.0 + ((i * 3 + int(side > 0) * 2) % 5)
+			_block(Vector3(x, height / 2.0, side * 13.5), Vector3(4.4, height, 4.0), colours[(i + int(side > 0)) % 5], 0.0, "brick")
+			_block(Vector3(x, 2.1, side * 11.2), Vector3(3.6, 0.2, 0.9), Color(0.8, 0.25, 0.25) if i % 2 == 0 else Color(0.2, 0.5, 0.55))
+			_block(Vector3(x, height + 0.1, side * 13.3), Vector3(4.8, 0.25, 4.4), Color(0.2, 0.2, 0.22), 0.0, "rock")
+			for row in int((height - 2.0) / 1.4):
+				for column in 3:
+					_panel(build_root, Vector3(x - 1.2 + column * 1.2, 3.0 + row * 1.4, side * 11.48), Vector3(0.7, 0.8, 0.04), Color(1.0, 0.88, 0.5))
+		for i in 3:
+			var post := Vector3(-ARENA - 4.0 - i * 7.0, 0, side * 6.0)
+			_trunk(post, 0.1, 3.2, Color(0.12, 0.12, 0.14))
+			_ball(0.25, _material(Color(1.0, 0.93, 0.65)), post + Vector3.UP * 3.35, build_root)
+
+	# fountain in the middle of the square
+	var middle := Vector3(-ARENA - 11.0, 0, 0)
+	for i in 8:
+		var a := i * TAU / 8.0
+		_block(middle + Vector3(sin(a) * 2.2, 0.25, cos(a) * 2.2), Vector3(1.75, 0.5, 0.35), Color(0.65, 0.65, 0.68), a, "rock")
+	_panel(build_root, middle + Vector3.UP * 0.15, Vector3(3.6, 0.1, 3.6), Color(0.25, 0.55, 0.85))
+	_trunk(middle, 0.35, 2.6, Color(0.6, 0.6, 0.64))
+	_ball(0.6, _material(Color(0.35, 0.65, 0.95)), middle + Vector3.UP * 2.9, build_root)
+	for spot in [Vector3(-6, 0, -8), Vector3(-7.2, 0, -8), Vector3(-6.6, 1, -8), Vector3(-17, 0, 8), Vector3(-18.2, 0, 8.4)]:
+		_block(Vector3(-ARENA, 0.5, 0) + spot, Vector3(1.1, 1.0, 1.1), Color(0.6, 0.42, 0.22))
+	_build_store()
+
+func _build_store() -> void:
+	var front := -ARENA - 22.0
+	var back := -ARENA - CITY_LONG + 0.5
+	var inside := (front + back) / 2.0
+	var deep := front - back
+	var brick := Color(0.45, 0.2, 0.18)
+	for side in [-1.0, 1.0]:
+		_block(Vector3(inside, 2.25, side * 8.0), Vector3(deep, 4.5, 0.5), brick, 0.0, "brick")
+		_block(Vector3(front, 2.25, side * 5.0), Vector3(0.5, 4.5, 6.0), brick, 0.0, "brick")
+	_block(Vector3(front, 3.6, 0), Vector3(0.5, 1.8, 4.0), brick, 0.0, "brick")
+	_block(Vector3(inside, 4.7, 0), Vector3(deep + 0.5, 0.4, 16.5), Color(0.3, 0.2, 0.14))
+	_panel(build_root, Vector3(inside, 0.01, 0), Vector3(deep, 0.02, 15.5), Color(0.5, 0.33, 0.2))
+
+	var name_board := Node3D.new()
+	name_board.position = Vector3(front + 0.32, 3.7, 0)
+	name_board.rotation.y = PI / 2.0
+	build_root.add_child(name_board)
+	_panel(name_board, Vector3.ZERO, Vector3(7.4, 1.25, 0.08), Color(0.95, 0.8, 0.25))
+	_panel(name_board, Vector3(0, 0, 0.03), Vector3(7.1, 1.0, 0.06), Color(0.12, 0.08, 0.2))
+	_text("NICE KITTEN STORE", Vector3(0, 0, 0.08), name_board, 0.0115)
+
+	# items on stands along both walls
+	for i in ITEMS.size():
+		var side := -1.0 if i < 3 else 1.0
+		var stand := Node3D.new()
+		stand.position = Vector3(front - 2.0 - (i % 3) * 3.0, 0, side * 6.8)
+		stand.rotation.y = 0.0 if side < 0 else PI
+		build_root.add_child(stand)
+		_panel(stand, Vector3(0, 0.22, 0), Vector3(0.9, 0.44, 0.7), Color(0.22, 0.14, 0.1))
+		_panel(stand, Vector3(0, 0.46, 0), Vector3(1.0, 0.04, 0.8), Color(0.75, 0.6, 0.2))
+		var model := _item(ITEMS[i])
+		var offset: Vector3 = model.get_meta("middle")
+		model.scale = Vector3.ONE * 1.5
+		model.position = Vector3(0, 0.95, 0) - offset * 1.5
+		stand.add_child(model)
+		_text(ITEMS[i] + "\nFREE", Vector3(0, 1.45, 0), stand, 0.004)
+		_button(stand, Vector3(0, 0.55, 0.55), "TRY ON", Color(0.2, 0.3, 0.55), "try", ITEMS[i], 0.45)
+
+	# checkout: claim what you're trying on
+	var counter := Node3D.new()
+	counter.position = Vector3(back + 1.6, 0, 0)
+	counter.rotation.y = PI / 2.0
+	build_root.add_child(counter)
+	_panel(counter, Vector3(0, 0.3, -0.25), Vector3(3.6, 0.6, 0.4), Color(0.28, 0.17, 0.1))
+	_panel(counter, Vector3(1.2, 0.85, -0.3), Vector3(0.6, 0.45, 0.35), Color(0.66, 0.62, 0.5))
+	_text("CHECKOUT\ntry things on, then CLAIM", Vector3(0, 1.9, -0.5), counter, 0.005)
+	_button(counter, Vector3(-0.5, 0.75, 0), "CLAIM", Color(0.1, 0.5, 0.18), "claim", null, 0.7)
+	_button(counter, Vector3(0.35, 0.75, 0), "CLEAR", Color(0.55, 0.15, 0.12), "clear_try", null, 0.55)
+	code_texts.append(_text("", Vector3(0, 1.55, -0.5), counter, 0.004))
+	for i in CODES.size():
+		var code: String = CODES[i][1]
+		var shade := Color(int(code[0]) / 9.0, int(code[1]) / 9.0, int(code[2]) / 9.0)
+		_button(counter, Vector3(-1.25 + i * 0.5, 1.15, -0.3), "%s\n%s" % CODES[i], shade.darkened(0.25), "colour", code, 0.4)
+	fitting = _critter(skin)
+	fitting.position = Vector3(back + 2.2, 0, 3.4)
+	fitting.rotation.y = PI / 2.0
+	fitting.scale = Vector3.ONE * 1.3
+	build_root.add_child(fitting)
+	_text("MIRROR CAT", Vector3(back + 2.2, 2.3, 3.4), build_root, 0.004).rotation.y = PI / 2.0
+
+# inside the stump: put on what you've claimed
+func _build_wardrobe(pos: Vector3, turn: float) -> void:
 	var stand := Node3D.new()
 	stand.position = pos
 	stand.rotation.y = turn
 	build_root.add_child(stand)
-	_panel(stand, Vector3(0, 0.95, -0.2), Vector3(3.3, 1.9, 0.1), Color(0.25, 0.15, 0.3))
-	for i in 9:
-		_panel(stand, Vector3(-1.6 + i * 0.4, 2.15, 0), Vector3(0.4, 0.1, 0.8), Color(0.85, 0.2, 0.25) if i % 2 == 0 else Color(0.95, 0.95, 0.9))
-	_text("FREE COSMETICS\ntouch to wear or take off", Vector3(0, 1.82, -0.1), stand, 0.0032)
+	_panel(stand, Vector3(0, 0.95, -0.2), Vector3(3.3, 1.5, 0.1), Color(0.25, 0.15, 0.3))
+	_text("WARDROBE\nclaim items at the Nice Kitten Store", Vector3(0, 1.45, -0.1), stand, 0.0032)
+	code_texts.append(_text("", Vector3(0, 1.12, -0.1), stand, 0.0032))
 	for i in ITEMS.size():
-		var x := -1.25 + i * 0.5
-		var model := _item(ITEMS[i])
-		var middle: Vector3 = model.get_meta("middle")
-		model.position = Vector3(x, 1.12, 0) - middle
-		stand.add_child(model)
-		_button(stand, Vector3(x, 0.8, 0), ITEMS[i].replace(" ", "\n"), Color(0.2, 0.3, 0.5), "wear", ITEMS[i], 0.4)
-	code_texts.append(_text("", Vector3(0, 1.5, -0.1), stand, 0.0032))
-	_text("COLOUR CODES", Vector3(0, 0.62, -0.1), stand, 0.0025)
-	for i in CODES.size():
-		var code: String = CODES[i][1]
-		var shade := Color(int(code[0]) / 9.0, int(code[1]) / 9.0, int(code[2]) / 9.0)
-		_button(stand, Vector3(-1.25 + i * 0.5, 0.45, 0), "%s\n%s" % CODES[i], shade.darkened(0.25), "colour", code, 0.4)
+		_button(stand, Vector3(-1.25 + i * 0.5, 0.7, 0), ITEMS[i].replace(" ", "\n"), Color(0.2, 0.3, 0.5), "wear", ITEMS[i], 0.4)
+		wardrobe.append([ITEMS[i], buttons.back().node])
 	var mirror := _critter(skin)
 	mirror.position = Vector3(2.0, 0, 0.6)
 	stand.add_child(mirror)
 	mirrors.append(mirror)
 
+# shown once, high above the map
 func _build_tutorial() -> void:
-	var centre := ARENA + 10.0
-	_block(Vector3(centre, -0.5, 0), Vector3(20, 1, 16), Color(0.3, 0.48, 0.25), 0.0, "grass")
-	_block(Vector3(ARENA + 20.0, 5, 0), Vector3(1, 10, 16), Color(0.2, 0.3, 0.4), 0.0, "brick")
+	var room := Node3D.new()
+	room.position = SKY
+	add_child(room)
+	build_root = room
+	var wall := Color(0.25, 0.4, 0.55)
+	_block(Vector3(0, -0.5, 0), Vector3(12, 1, 22), Color(0.3, 0.48, 0.25), 0.0, "grass")
 	for side in [-1.0, 1.0]:
-		_block(Vector3(centre, 5, side * 8.0), Vector3(20, 10, 1), Color(0.2, 0.3, 0.4), 0.0, "brick")
+		_block(Vector3(side * 6.5, 4, 0), Vector3(1, 8, 22), wall, 0.0, "brick")
+		_block(Vector3(0, 4, side * 11.5), Vector3(14, 8, 1), wall, 0.0, "brick")
+	_barrier(Vector3(0, 8.5, 0), Vector3(12, 1, 22))
+	_text("WELCOME TO CLAUDE TAG", Vector3(0, 2.2, -10.9), room, 0.008)
 	var lessons := [
 		"1. MOVE\nPut your paws on the ground\nand push yourself along",
 		"2. JUMP\nPush down hard and fast,\nthen lift your paws",
 		"3. CLIMB\nPress a paw on a wall\nand pull yourself up",
 		"4. TURN\nUse the right thumbstick.\nChange it on the computer",
-		"5. TAG\nOrange cats are it.\nThe stump is a safe spot",
-		"6. STYLE\nVisit the city for hats\nand colour codes",
+		"5. TAG\nTurn on bots at the computer.\nOrange cats are it",
+		"6. STYLE\nClaim hats at the\nNice Kitten Store",
 	]
 	for i in lessons.size():
 		var side := -1.0 if i % 2 == 0 else 1.0
-		_sign(lessons[i], Vector3(ARENA + 3.0 + i * 2.4, 1.1, side * 3.5), 0.0 if side < 0 else PI, 0.0028)
-	# practice course
-	for i in 4:
-		_block(Vector3(ARENA + 9.0 + i * 1.8, 0.2 + i * 0.3, 0), Vector3(1.0, 0.4 + i * 0.6, 1.6), Color(0.55, 0.38, 0.2))
-	_block(Vector3(ARENA + 18.0, 2.0, 0), Vector3(0.6, 4.0, 5.0), Color(0.5, 0.36, 0.24))
+		_sign(lessons[i], Vector3(side * 3.8, 1.1, 6.0 - i * 2.2), PI / 2.0 if side < 0 else -PI / 2.0, 0.0028)
+	for i in 3:
+		_block(Vector3(0, 0.15 + i * 0.2, -3.0 - i * 1.4), Vector3(2.0, 0.3 + i * 0.4, 0.9), Color(0.55, 0.38, 0.2))
+	_text("Touch FINISH to start playing", Vector3(0, 1.35, -9.0), room, 0.005)
+	_button(room, Vector3(0, 0.75, -9.0), "FINISH", Color(0.1, 0.5, 0.18), "finish_tutorial", null, 0.8)
+	build_root = self
 
 func _build_stump() -> void:
 	var stump := Node3D.new()
@@ -644,7 +745,7 @@ func _build_stump() -> void:
 	preview.rotation.y = atan2(-2.4, 2.2)
 	build_root.add_child(preview)
 	_build_computer()
-	_build_stand(Vector3(-3.45, HIGH, 0), PI / 2.0)
+	_build_wardrobe(Vector3(-3.45, HIGH, 0), PI / 2.0)
 	_text("CITY", Vector3(0, HIGH + 2.4, -(STUMP - 0.05)), build_root, 0.006)
 	_text("FOREST", Vector3(0, HIGH + 2.4, STUMP - 0.05), build_root, 0.006).rotation.y = PI
 
@@ -655,7 +756,6 @@ func _build_stump() -> void:
 	build_root = city
 	_build_city()
 	build_root = self
-	_sign("TUTORIAL", Vector3(ARENA - 1.2, 1.9, 3.2), -PI / 2.0)
 	_build_tutorial()
 
 func _build_dev_room() -> void:
@@ -751,7 +851,8 @@ func _check_buttons() -> void:
 
 func _build_player() -> void:
 	player = CharacterBody3D.new()
-	player.position = STUMP_AT + Vector3(0, HIGH + 0.75, 0)
+	player.position = STUMP_AT + Vector3(0, HIGH + 0.75, 0) if tutorial_done else SKY + Vector3(0, 0.75, 8)
+	last_good = player.position
 	player.collision_layer = 2
 	player.collision_mask = 1
 	player.floor_snap_length = 0.0      # never glue the body to the ground
@@ -789,10 +890,11 @@ func _physics_process(delta: float) -> void:
 		centred = true
 	_turning(delta)
 	_move_player(delta)
+	_change_area()
 	_check_buttons()
 	_move_bots(delta)
 	_check_tags(delta)
-	var game_on: bool = in_round and MODES[mode] != "CASUAL"
+	var game_on: bool = in_round and _mode_now() != "CASUAL"
 	if game_on != music.playing:
 		if game_on:
 			music.play()
@@ -802,6 +904,7 @@ func _physics_process(delta: float) -> void:
 func _teleport(to: Vector3) -> void:
 	var offset := camera.global_position - player.global_position
 	player.global_position = to - Vector3(offset.x, 0, offset.z)
+	last_good = player.global_position
 	player.velocity = Vector3.ZERO
 	planted = [null, null]
 	recent.clear()
@@ -945,7 +1048,7 @@ func _move_player(delta: float) -> void:
 		hands[i].global_position = planted[i]
 
 	if touching > 0:
-		var wanted := (push / touching / delta).limit_length(MAX_SPEED * (1.8 if super_speed else 1.0))
+		var wanted := (push / touching / delta).limit_length(MAX_SPEED)
 		player.velocity = wanted
 		player.move_and_slide()
 		recent.append(wanted)
@@ -959,19 +1062,38 @@ func _move_player(delta: float) -> void:
 				total += v
 			var launch := total / recent.size()
 			if launch.length() > 1.0:
-				player.velocity = (launch * LAUNCH * (1.3 if super_speed else 1.0)).limit_length(MAX_SPEED * (1.8 if super_speed else 1.0))
+				player.velocity = (launch * LAUNCH).limit_length(MAX_SPEED)
 			recent.clear()
-		if fly and controllers[1].get_float("trigger") > 0.5:
-			player.velocity = -camera.global_basis.z * 8.0
-		else:
-			player.velocity.y -= GRAVITY * delta
+		player.velocity.y -= GRAVITY * delta
 		if player.is_on_floor():
 			player.velocity.x = move_toward(player.velocity.x, 0, 6 * delta)
 			player.velocity.z = move_toward(player.velocity.z, 0, 6 * delta)
 		player.move_and_slide()
-	if player.global_position.y < -10:
-		player.global_position = STUMP_AT + Vector3(0, HIGH + 1.0, 0)
+	# anything that gets outside the map is put back where it last was
+	if _in_bounds(camera.global_position):
+		last_good = player.global_position
+	else:
+		player.global_position = last_good
 		player.velocity = Vector3.ZERO
+		planted = [null, null]
+		recent.clear()
+
+func _in_bounds(p: Vector3) -> bool:
+	if p.y > 25.0:
+		return absf(p.x) < 6.1 and absf(p.z) < 11.1 and p.y < SKY.y + 8.1
+	if p.x < -ARENA + 0.6 and p.y > HIGH - 1.0:
+		return p.x > -ARENA - CITY_LONG + 0.4 and absf(p.z) < CITY_HALF - 0.4 and p.y < HIGH + 12.1
+	return absf(p.x) < ARENA - 0.4 and absf(p.z) < ARENA - 0.4 and p.y > -1.0 and p.y < CEILING + 0.1
+
+func _area() -> Area:
+	var p := camera.global_position
+	if p.y > 25.0:
+		return Area.SKY_ROOM
+	return Area.CITY if p.x < -ARENA - 0.3 else Area.FOREST
+
+# the city is always casual
+func _mode_now() -> String:
+	return "CASUAL" if area == Area.CITY else MODES[mode]
 
 # ---------- bots and game modes ----------
 
@@ -1044,7 +1166,7 @@ func _item(title: String) -> Node3D:
 	root.set_meta("middle", middle)
 	return root
 
-func _dress(cat: Node3D) -> void:
+func _dress(cat: Node3D, items: Array) -> void:
 	var old := cat.get_node_or_null("Gear")
 	if old:
 		cat.remove_child(old)
@@ -1052,7 +1174,7 @@ func _dress(cat: Node3D) -> void:
 	var gear := Node3D.new()
 	gear.name = "Gear"
 	cat.add_child(gear)
-	for title in worn:
+	for title in items:
 		if title in ITEMS:
 			gear.add_child(_item(title))
 
@@ -1116,10 +1238,18 @@ func _reset_round() -> void:
 	for i in bots.size():
 		var a := PI + (i - 4) * 0.3
 		bots[i].position = Vector3(sin(a), 0, cos(a)) * 11.0
-		bots[i].visible = i < _active()
+		if area == Area.CITY:
+			bots[i].position = Vector3(-ARENA - 6.0 - (i % 3) * 5.0, HIGH, (i / 3 - 1) * 5.0 + 1.5)
+		bots[i].visible = i < _active() and area != Area.SKY_ROOM
 		bot_it[i] = false
 	if not bots.is_empty():
 		_paint()
+
+func _change_area() -> void:
+	var now := _area()
+	if now != area:
+		area = now
+		_reset_round()
 
 func _start_round() -> void:
 	in_round = true
@@ -1128,7 +1258,7 @@ func _start_round() -> void:
 	result_time = 0.0
 	player_it = false
 	bot_it.fill(false)
-	if MODES[mode] != "CASUAL" and _active() > 0:
+	if _mode_now() != "CASUAL" and _active() > 0:
 		# anyone can start as it, including you
 		var first := randi_range(0, _active())
 		if first == _active():
@@ -1151,7 +1281,7 @@ func _move_bots(delta: float) -> void:
 	for i in _active():
 		var bot := bots[i]
 		var dir := Vector3.ZERO
-		var playing: bool = in_round and MODES[mode] != "CASUAL" and result_time <= 0.0
+		var playing: bool = in_round and _mode_now() != "CASUAL" and result_time <= 0.0
 		if playing and bot_it[i]:
 			if cooldown > 0:
 				continue
@@ -1176,17 +1306,24 @@ func _move_bots(delta: float) -> void:
 			dir = Vector3(sin(wander * 0.3 + i * 2.0), 0, cos(wander * 0.23 + i)) * 0.5
 		dir.y = 0
 		var pos := bot.position + dir.limit_length(1.0) * BOT_SPEED * delta
-		pos.x = clampf(pos.x, -ARENA + 1.5, ARENA - 1.5)
-		pos.z = clampf(pos.z, -ARENA + 1.5, ARENA - 1.5)
-		for trunk in trunks:
-			var from: Vector3 = pos - trunk[0]
-			var room: float = trunk[1] + 0.4
-			if from.length() < room:
-				pos = trunk[0] + from.normalized() * room
-		var from_stump := pos - STUMP_AT
-		if from_stump.length() < SAFE + 0.8:
-			pos = STUMP_AT + from_stump.normalized() * (SAFE + 0.8)
-			pos.x = maxf(pos.x, -ARENA + 1.5)
+		if area == Area.CITY:
+			pos.x = clampf(pos.x, -ARENA - 20.0, -ARENA - 2.0)
+			pos.z = clampf(pos.z, -9.0, 9.0)
+			var fountain := Vector3(-ARENA - 11.0, HIGH, 0)
+			if pos.distance_to(fountain) < 3.0:
+				pos = fountain + (pos - fountain).normalized() * 3.0
+		else:
+			pos.x = clampf(pos.x, -ARENA + 1.5, ARENA - 1.5)
+			pos.z = clampf(pos.z, -ARENA + 1.5, ARENA - 1.5)
+			for trunk in trunks:
+				var from: Vector3 = pos - trunk[0]
+				var room: float = trunk[1] + 0.4
+				if from.length() < room:
+					pos = trunk[0] + from.normalized() * room
+			var from_stump := pos - STUMP_AT
+			if from_stump.length() < SAFE + 0.8:
+				pos = STUMP_AT + from_stump.normalized() * (SAFE + 0.8)
+				pos.x = maxf(pos.x, -ARENA + 1.5)
 		bot.position = pos
 		bot.rotation.y = atan2(dir.x, dir.z)
 
@@ -1205,18 +1342,21 @@ func _end_round(words: String) -> void:
 
 func _check_tags(delta: float) -> void:
 	var me := camera.global_position + Vector3.DOWN * 0.4
+	if area != Area.FOREST:
+		hud.text = "CITY: casual only" if area == Area.CITY else ""
+		return
 	if not in_round:
 		hud.text = ""
 		if _outside(me):
-			if MODES[mode] != "CASUAL" and _active() == 0:
+			if _mode_now() != "CASUAL" and _active() == 0:
 				hud.text = "No players yet: turn on bots\nat the computer, under SETTINGS"
 			else:
 				_start_round()
 		return
-	if MODES[mode] == "CASUAL":
+	if _mode_now() == "CASUAL":
 		hud.text = "CASUAL: no tagging, just explore"
 		return
-	var infection: bool = MODES[mode] == "INFECTION"
+	var infection: bool = _mode_now() == "INFECTION"
 	if result_time > 0.0:
 		hud.text = result
 		result_time -= delta

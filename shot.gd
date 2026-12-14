@@ -16,15 +16,16 @@ func run() -> void:
 	var h: float = game.HIGH
 	var views := {
 		"inside": [game.STUMP_AT + Vector3(0, h + 1.5, 2.6), game.STUMP_AT + Vector3(0, h + 0.9, -3)],
-		"outside": [Vector3(-4, 7.0, 10), Vector3(-19, 5.0, 0)],
+		"outside": [Vector3(-14, 9.0, 14), Vector3(-32, 5.0, 0)],
 		"cat": [game.preview.global_position + game.preview.global_basis.z * 1.5 + Vector3(0, 0.8, 0), game.preview.global_position + Vector3(0, 0.6, 0)],
 	}
 	game._press("page", "MODE")
-	views["city"] = [Vector3(-game.ARENA - 5.0, h + 1.9, 0), Vector3(-game.ARENA - 14.0, h + 1.0, 0)]
-	views["tutorial"] = [Vector3(game.ARENA - 1.0, 2.6, 0), Vector3(game.ARENA + 10.0, 0.8, 0)]
-	game._press("wear", "TOP HAT")
-	game._press("wear", "BOW TIE")
-	game._press("wear", "GLASSES")
+	views["city"] = [Vector3(-game.ARENA - 1.5, h + 3.2, 1.0), Vector3(-game.ARENA - 20.0, h + 1.8, 0)]
+	views["store"] = [Vector3(-game.ARENA - 22.6, h + 2.0, 0), Vector3(-game.ARENA - 33.0, h + 0.8, 0)]
+	views["tutorial"] = [game.SKY + Vector3(0, 2.0, 10), game.SKY + Vector3(0, 0.8, -6)]
+	for item in ["TOP HAT", "BOW TIE", "GLASSES"]:
+		game._press("try", item)
+	game._press("claim", null)
 	game._press("colour", "852")
 	views["stand"] = [game.STUMP_AT + Vector3(0, h + 1.5, -1.0), game.STUMP_AT + Vector3(0, h + 0.9, 3.5)]
 	for title in views:
