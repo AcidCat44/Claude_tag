@@ -140,7 +140,7 @@ var online := false           # joined a room
 var my_id := 0
 var host_id := 0
 var remotes := {}             # id -> {root, skin, hands, data, to}
-var send_wait := 0.0
+var sent_at := 0
 var moderator := false        # the server accepted the mod key
 var developer := false        # typed the developer phrase
 var mod_menu: Node3D
@@ -1984,9 +1984,9 @@ func _online(delta: float) -> void:
 		var right: Node3D = root.get_node("PawR")
 		left.global_position = left.global_position.lerp(Vector3(p[4], p[5], p[6]), blend)
 		right.global_position = right.global_position.lerp(Vector3(p[7], p[8], p[9]), blend)
-	send_wait -= delta
-	if online and send_wait <= 0.0:
-		send_wait = 0.066
+	# about 15 updates a second in real time; the server drops floods
+	if online and Time.get_ticks_msec() - sent_at >= 66:
+		sent_at = Time.get_ticks_msec()
 		var head := camera.global_position
 		var ahead := -camera.global_basis.z
 		var l: Vector3 = hands[0].global_position if hands[0].visible else head + Vector3(-0.25, -0.5, 0)
@@ -2048,7 +2048,7 @@ func _online_tags(delta: float) -> void:
 			if cooldown > 0.0:
 				break
 	_set_it(chosen)
-	if send_wait <= 0.0:
+	if Time.get_ticks_msec() - sent_at >= 66:
 		net.send({"t": "game", "it": chosen, "on": in_round})
 
 # ---------- mod menu ----------

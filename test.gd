@@ -133,6 +133,8 @@ func run() -> void:
 		b.down = [false, false]
 		game._check_buttons()
 		pressed += 1 if b.down[0] else 0
+		if not b.down[0]:
+			print("FAIL untouched key: %s %s shown=%s" % [b.action, b.value, b.node.is_visible_in_tree()])
 	expect(pressed == game.buttons.size(), "all %d keys can be touched" % game.buttons.size())
 	game.mod_menu.visible = false
 	game._show_menu("title")
