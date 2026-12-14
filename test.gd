@@ -17,7 +17,8 @@ func _initialize() -> void:
 func run() -> void:
 	var game = load("res://main.tscn").instantiate()
 	root.add_child(game)
-	game.bots_on = false
+	game.can_quit = false
+	game.bot_count = 0
 	game._reset_round()
 	await ticks(30)
 	game._teleport(game.SKY + Vector3(0, 0.75, 8))
@@ -45,13 +46,13 @@ func run() -> void:
 	game.test_hands = []
 	for b in game.buttons:
 		game._press(b.action, b.value)
-	game.bots_on = false
+	game.bot_count = 0
 	game._press("mode", 0)
 	game.player.position = Vector3(0, 1, 9)
 	await ticks(30)
 	expect(not game.in_round and not game.music.playing, "no tag game without bots")
-	game.bots_on = true
 	game.bot_count = 4
+	await ticks(5)
 	for mode in 3:
 		game._press("mode", mode)
 		game.player.position = Vector3(0, 1, 9)
@@ -197,4 +198,52 @@ func run() -> void:
 	await ticks(2)
 	expect(not game.use_hands and not game.hands[0].visible, "hand tracking can be switched off on the PC")
 
+	# the command prompt, typed on the keyboard
+	game._teleport(game.STUMP_AT + Vector3(0, game.HIGH + 0.75, 0))
+	var run_command := func(line: String) -> void:
+		game._press("page", "CMD")
+		for letter in line:
+			game._press("letter", letter)
+		game._press("enter", null)
+	run_command.call("BOT 30")
+	await ticks(60)
+	expect(game.bots.size() == 30 and game._active() == 30, "BOT 30 makes 30 bots")
+	run_command.call("BOT 0")
+	await ticks(5)
+	expect(game.bots.is_empty(), "BOT 0 removes them")
+	run_command.call("HELP")
+	expect(not "\n".join(PackedStringArray(game.cmd_log)).contains("DEVELOPER"), "HELP hides the developer command")
+	run_command.call("CREDITS")
+	run_command.call("EXIT")
+	run_command.call("DEVELOPER WRONG")
+	expect(game.player.position.y < 20.0, "wrong developer phrase is refused")
+	run_command.call("DEVELOPER I AM A MINER")
+	await ticks(60)
+	expect(game.player.position.y > 70.0 and game.player.position.y < 71.5, "developer phrase goes to the dev room")
+	game._press("dev_exit", null)
+	await ticks(5)
+
+	# clicking with the mouse
+	game._press("page", "ROOM")
+	game._move_cursor(Vector2(-0.65, 1.6 - 3 * 0.104))
+	game._click()
+	expect(game.page == "MODE", "clicking an icon opens its window")
+	game._move_cursor(Vector2(0.735, 1.59))
+	game._click()
+	expect(game.page == "ROOM", "the red X closes it")
+	game.set_physics_process(false)
+	game.hands[0].visible = true
+	game.hands[0].global_position = game.pad.to_global(Vector3(-0.24, 0.19, 0.03))
+	game.trigger = [1.0, 0.0]
+	game.clicking = [false, false]
+	game._check_mouse()
+	expect(game.cursor_at.x < -0.7 and game.cursor_at.y > 1.55, "a paw on the pad moves the pointer (%s)" % game.cursor_at)
+
+	# reading GitHub's answer
+	game.version = 99
+	game.updating = true
+	game._on_latest(HTTPRequest.RESULT_SUCCESS, 200, '{"tag_name": "build-99", "assets": []}')
+	expect(str(game.cmd_log.back()).contains("latest") and not game.updating, "UPDATE knows when you are up to date")
+	game._on_latest(HTTPRequest.RESULT_SUCCESS, 200, '{"tag_name": "build-100", "assets": [{"name": "x.apk", "browser_download_url": "https://example.com/x.apk"}]}')
+	expect(str(game.cmd_log.back()).contains("No download"), "UPDATE only downloads from your repository")
 	quit(1 if failed else 0)

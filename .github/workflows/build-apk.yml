@@ -60,6 +60,11 @@ jobs:
           export/android/java_sdk_path = "$JAVA_HOME"
           SETTINGS
 
+      - name: Stamp the version number
+        run: |
+          echo "$GITHUB_RUN_NUMBER" > version.txt
+          sed -i "s/^package\/signed=true/package\/signed=true\nversion\/code=$GITHUB_RUN_NUMBER\nversion\/name=\"$GITHUB_RUN_NUMBER\"/" export_presets.cfg
+
       - name: Check the game script
         shell: bash
         run: |

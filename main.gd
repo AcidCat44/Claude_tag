@@ -43,7 +43,12 @@ const COLOURS: Array[Color] = [Color(0.85, 0.47, 0.34), Color(0.9, 0.15, 0.15), 
 	Color(0.2, 0.75, 0.3), Color(0.15, 0.45, 0.9), Color(0.6, 0.3, 0.85), Color(0.95, 0.95, 0.95), Color(0.12, 0.12, 0.12)]
 const MODES := ["TAG", "INFECTION", "CASUAL"]
 const ROUND_TIME := 90.0    # infection: last this long and the survivors win
-const PAGES := ["ROOM", "NAME", "COLOUR", "MODE", "TURN", "MOVEMENT", "SETTINGS"]
+const PAGES := ["ROOM", "NAME", "COLOUR", "MODE", "TURN", "MOVEMENT", "CMD"]
+const ICONS := ["My Room", "Name", "Colour", "Modes", "Turning", "Hands", "Command"]
+const WINDOWS := ["Room", "Your Name", "Colour Settings", "Game Modes", "Turning", "Hand Tracking", "Command Prompt"]
+const DEV_AT := Vector3(0, 70, 0)
+const DEV_PHRASE := "i am a miner"
+const REPO := "AcidCat44/Claude_tag"
 const TURNS := ["SNAP", "SMOOTH", "OFF"]
 const ITEMS := ["TOP HAT", "PARTY HAT", "CROWN", "GLASSES", "BOW TIE", "HEADPHONES"]
 const HATS := ["TOP HAT", "PARTY HAT", "CROWN"]
@@ -76,7 +81,6 @@ var result := ""            # shown between infection rounds
 var result_time := 0.0
 var page := "ROOM"
 var typed := ""             # room code being typed
-var menu_text: Label3D
 var wander := 0.0
 var trunks: Array = []          # [position, radius], so bots walk round trees
 
@@ -92,8 +96,25 @@ var textures := {}
 var build_root: Node
 var mirrors: Array[Node3D] = []
 var code_texts: Array[Label3D] = []
-var bots_on := false
-var bot_count := 4
+var bot_count := 0
+var fly := false
+var super_speed := false
+var version := 0
+var cmd_line := ""
+var cmd_log: Array = ["Claude Tag command prompt", "Type HELP then press ENTER"]
+var can_quit := true          # test.gd turns this off
+var updating := false
+var download: HTTPRequest
+var pc: Node3D
+var pad: Node3D
+var mouse: Node3D
+var cursor: Node3D
+var cursor_at := Vector2(0, 1.2)
+var clicking := [false, false]
+var trigger := [0.0, 0.0]
+var hot: Array = []           # clickable areas on the screen
+var window_back: MeshInstance3D
+var window_title: Label3D
 var owned: Array = []        # claimed at the store
 var trying: Array = []       # tried on, not claimed yet
 var tutorial_done := false
@@ -122,6 +143,8 @@ func _ready() -> void:
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 		Engine.physics_ticks_per_second = 72
 	_load_settings()
+	if FileAccess.file_exists("res://version.txt"):
+		version = int(FileAccess.get_file_as_string("res://version.txt").strip_edges())
 	skin = _textured(StandardMaterial3D.new(), "fur", 2.5, false)
 	_make_sounds()
 	build_root = self
@@ -133,6 +156,7 @@ func _ready() -> void:
 	add_child(music)
 	_build_world()
 	_build_stump()
+	_build_dev_room()
 	_build_player()
 	_build_bots()
 	_apply_settings()
@@ -148,8 +172,7 @@ func _load_settings() -> void:
 		turn_mode = clampi(int(file.get_value("player", "turn", 0)), 0, TURNS.size() - 1)
 		use_hands = bool(file.get_value("player", "hands", true))
 		worn = Array(file.get_value("player", "worn", []))
-		bots_on = bool(file.get_value("player", "bots", false))
-		bot_count = clampi(int(file.get_value("player", "bot_count", 4)), 1, BOT_NAMES.size())
+		bot_count = maxi(int(file.get_value("player", "bot_command", 0)), 0)
 		owned = Array(file.get_value("player", "owned", worn.duplicate()))
 		tutorial_done = bool(file.get_value("player", "tutorial_done", false))
 
@@ -166,10 +189,11 @@ func _my_colour() -> Color:
 
 func _apply_settings() -> void:
 	skin.albedo_color = INFECTED if player_it else _my_colour()
-	var menu := ""
-	for title in PAGES:
-		menu += ("> " if title == page else "  ") + title + "\n"
-	menu_text.text = menu
+	var index := PAGES.find(page)
+	window_title.text = WINDOWS[index]
+	var console := page == "CMD"
+	window_back.material_override = _flat(Color(0.02, 0.02, 0.02) if console else Color(0.93, 0.92, 0.86))
+	screen_text.modulate = Color(0.85, 0.9, 0.85) if console else Color(0.05, 0.05, 0.08)
 	match page:
 		"ROOM":
 			var now := "PRIVATE %s" % room_code if private_lobby else "PUBLIC"
@@ -184,9 +208,8 @@ func _apply_settings() -> void:
 			screen_text.text = "TURNING: %s\n\nRIGHT THUMBSTICK\nOPTION 1 = SNAP\nOPTION 2 = SMOOTH\nOPTION 3 = OFF" % TURNS[turn_mode]
 		"MOVEMENT":
 			screen_text.text = "HAND TRACKING: %s\n\nOPTION 1 = ON\nOPTION 2 = OFF\nENTER = SWITCH\n\nOFF NEEDS CONTROLLERS" % ("ON" if use_hands else "OFF")
-	match page:
-		"SETTINGS":
-			screen_text.text = "BOTS: %s\nAMOUNT: %d\n\nOPTION 1 = ON / OFF\nPRESS 1 TO 9 FOR AMOUNT" % ["ON" if bots_on else "OFF", bot_count]
+	if page == "CMD":
+		screen_text.text = "\n".join(PackedStringArray(cmd_log.slice(maxi(cmd_log.size() - 7, 0)))) + "\nC:\\> " + cmd_line + "_"
 	for label in code_texts:
 		label.text = "YOUR CODE: %s" % _code()
 	for cat in [preview] + mirrors:
@@ -209,8 +232,7 @@ func _apply_settings() -> void:
 	file.set_value("player", "turn", turn_mode)
 	file.set_value("player", "hands", use_hands)
 	file.set_value("player", "worn", worn)
-	file.set_value("player", "bots", bots_on)
-	file.set_value("player", "bot_count", bot_count)
+	file.set_value("player", "bot_command", mini(bot_count, 20))     # huge numbers are not reloaded
 	file.set_value("player", "owned", owned)
 	file.set_value("player", "tutorial_done", tutorial_done)
 	file.save("user://settings.cfg")
@@ -235,15 +257,15 @@ func _press(action: String, value: Variant) -> void:
 			if page == "COLOUR" and value.is_valid_int():
 				rgb[channel] = int(value)
 				channel = (channel + 1) % 3
-			elif page == "SETTINGS":
-				if value.is_valid_int() and value != "0":
-					bot_count = int(value)
-					_reset_round()
+			elif page == "CMD" and cmd_line.length() < 34:
+				cmd_line += value
 			elif page == "NAME" and player_name.length() < 12:
 				player_name += value
 			elif page == "ROOM" and typed.length() < 4:
 				typed += value
 		"delete":
+			if page == "CMD":
+				cmd_line = cmd_line.left(-1)
 			if page == "NAME":
 				player_name = player_name.left(-1)
 			elif page == "ROOM":
@@ -268,7 +290,17 @@ func _press(action: String, value: Variant) -> void:
 		"finish_tutorial":
 			tutorial_done = true
 			_teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
+		"dev_exit":
+			_teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
+		"dev_fly":
+			fly = not fly
+		"dev_speed":
+			super_speed = not super_speed
 		"enter":
+			if page == "CMD":
+				var line := cmd_line
+				cmd_line = ""
+				_command(line)
 			if page == "MOVEMENT":
 				use_hands = not use_hands
 			if page == "ROOM" and typed.length() == 4:
@@ -288,9 +320,7 @@ func _press(action: String, value: Variant) -> void:
 				use_hands = value == 0
 			elif page == "MODE":
 				_press("mode", value)
-			elif page == "SETTINGS" and value == 0:
-				bots_on = not bots_on
-				_reset_round()
+
 
 		"colour":
 			_set_code(value)
@@ -300,6 +330,142 @@ func _press(action: String, value: Variant) -> void:
 	_apply_settings()
 
 # ---------- sound and vibration ----------
+
+# ---------- command prompt ----------
+
+func _say(words: String) -> void:
+	cmd_log.append(words)
+	while cmd_log.size() > 30:
+		cmd_log.pop_front()
+
+func _command(line: String) -> void:
+	_say("C:\\> " + line)
+	var words := line.strip_edges().to_lower().split(" ", false)
+	if words.is_empty():
+		return
+	var rest := " ".join(words.slice(1))
+	match words[0]:
+		"help":
+			_say("EXIT - quit the game")
+			_say("BOT [number] - set how many bots")
+			_say("CREDITS - credits and version")
+			_say("UPDATE - get the latest version")
+			_say("HELP - show this list")
+		"exit":
+			_say("Goodbye!")
+			if can_quit:
+				get_tree().quit()
+		"developer":
+			if rest == DEV_PHRASE:
+				_say("Welcome, miner.")
+				_teleport(DEV_AT + Vector3(0, 0.75, 0))
+			else:
+				_say("Access denied.")
+		"bot":
+			if words.size() == 2 and words[1].is_valid_int() and int(words[1]) >= 0:
+				bot_count = int(words[1])
+				_reset_round()
+				_say("Bots: %d" % bot_count)
+				if bot_count > 20:
+					_say("Warning: lots of bots will lag.")
+					_say("BOT 0 removes them.")
+			else:
+				_say("Use: BOT 5")
+		"update":
+			_update()
+		"credits":
+			_say("CLAUDE TAG  version %d" % version)
+			_say("Game made by Claude (Anthropic)")
+			_say("for AcidCat44. Song: AcidCat44.")
+			_say("Made with Godot. Unofficial fan")
+			_say("game, not tied to Gorilla Tag.")
+		_:
+			_say("Unknown command. Type HELP")
+
+# ---------- updating from GitHub ----------
+
+func _update() -> void:
+	if updating:
+		_say("Already working on it...")
+		return
+	updating = true
+	_say("Checking GitHub...")
+	var check := HTTPRequest.new()
+	check.timeout = 20.0
+	add_child(check)
+	check.request_completed.connect(func(result: int, status: int, _headers, body: PackedByteArray):
+		check.queue_free()
+		_on_latest(result, status, body.get_string_from_utf8()))
+	if check.request("https://api.github.com/repos/%s/releases/latest" % REPO) != OK:
+		check.queue_free()
+		_finish_update("Could not connect.")
+
+func _finish_update(words: String) -> void:
+	updating = false
+	_say(words)
+	_apply_settings()
+
+func _on_latest(result: int, status: int, body: String) -> void:
+	var data: Variant = JSON.parse_string(body) if result == HTTPRequest.RESULT_SUCCESS and status == 200 else null
+	if not data is Dictionary:
+		_finish_update("Could not check. Is Wi-Fi on?")
+		return
+	var latest := int(str(data.get("tag_name", "")).trim_prefix("build-"))
+	if latest <= version:
+		_finish_update("You have the latest version (%d)." % version)
+		return
+	var url := ""
+	for asset in data.get("assets", []):
+		if str(asset.get("name", "")).ends_with(".apk"):
+			url = str(asset.get("browser_download_url", ""))
+	if not url.begins_with("https://github.com/%s/" % REPO):
+		_finish_update("No download found.")
+		return
+	_say("Downloading version %d..." % latest)
+	_apply_settings()
+	download = HTTPRequest.new()
+	download.download_file = "user://ClaudeTag-update.apk"
+	add_child(download)
+	download.request_completed.connect(func(done: int, code: int, _headers, _body):
+		download.queue_free()
+		if done != HTTPRequest.RESULT_SUCCESS or code != 200:
+			_finish_update("Download failed. Try again.")
+		elif OS.shell_open(ProjectSettings.globalize_path("user://ClaudeTag-update.apk")) != OK:
+			_finish_update("Could not open the installer.")
+		else:
+			_finish_update("Allow the install when asked."))
+	if download.request(url) != OK:
+		download.queue_free()
+		_finish_update("Download failed. Try again.")
+
+# ---------- mouse ----------
+
+func _move_cursor(to: Vector2) -> void:
+	cursor_at = Vector2(clampf(to.x, -0.79, 0.79), clampf(to.y, 0.84, 1.64))
+	cursor.position = Vector3(cursor_at.x, cursor_at.y, 0.035)
+
+func _click() -> void:
+	for area_box in hot:
+		if area_box.rect.has_point(cursor_at):
+			_press(area_box.action, area_box.value)
+			_play("click", cursor.global_position)
+			return
+
+# rest a paw on the mouse pad to steer, trigger (or pinch) to click
+func _check_mouse() -> void:
+	for i in 2:
+		var local := pad.to_local(hands[i].global_position)
+		var on_pad: bool = hands[i].visible and absf(local.x) < 0.3 and absf(local.y) < 0.25 and absf(local.z) < 0.16
+		var pressed: bool = on_pad and trigger[i] > 0.6
+		if on_pad:
+			var x := clampf(local.x / 0.24, -1.0, 1.0)
+			var y := clampf(local.y / 0.19, -1.0, 1.0)
+			mouse.position = Vector3(x * 0.19, y * 0.14, 0.035)
+			_move_cursor(Vector2(x * 0.8, 1.24 + y * 0.41))
+			if pressed and not clicking[i]:
+				_buzz(i, 0.5, 0.04)
+				_click()
+		clicking[i] = pressed
 
 func _make_sounds() -> void:
 	sounds = {
@@ -666,6 +832,24 @@ func _build_wardrobe(pos: Vector3, turn: float) -> void:
 	stand.add_child(mirror)
 	mirrors.append(mirror)
 
+func _build_dev_room() -> void:
+	var room := Node3D.new()
+	room.position = DEV_AT
+	add_child(room)
+	build_root = room
+	var wall := Color(0.2, 0.12, 0.32)
+	_block(Vector3(0, -0.5, 0), Vector3(14, 1, 14), Color(0.3, 0.3, 0.36), 0.0, "rock")
+	_block(Vector3(0, 6.5, 0), Vector3(14, 1, 14), wall, 0.0, "brick")
+	for side in [-1.0, 1.0]:
+		_block(Vector3(side * 7.0, 3, 0), Vector3(1, 6, 14), wall, 0.0, "brick")
+		_block(Vector3(0, 3, side * 7.0), Vector3(14, 6, 1), wall, 0.0, "brick")
+	_text("DEV ROOM\n\nFLY: hold the right trigger", Vector3(0, 2.0, -4.0), room, 0.006)
+	var actions := [["BACK TO\nSTUMP", "dev_exit", Color(0.6, 0.15, 0.15)], ["FLY\nON / OFF", "dev_fly", Color(0.15, 0.4, 0.6)],
+		["SPEED\nON / OFF", "dev_speed", Color(0.2, 0.5, 0.2)]]
+	for i in actions.size():
+		_button(room, Vector3(-0.7 + i * 0.7, 0.7, -1.2), actions[i][0], actions[i][2], actions[i][1], null, 0.5)
+	build_root = self
+
 # shown once, high above the map
 func _build_tutorial() -> void:
 	var room := Node3D.new()
@@ -684,7 +868,7 @@ func _build_tutorial() -> void:
 		"2. JUMP\nPush down hard and fast,\nthen lift your paws",
 		"3. CLIMB\nPress a paw on a wall\nand pull yourself up",
 		"4. TURN\nUse the right thumbstick.\nChange it on the computer",
-		"5. TAG\nTurn on bots at the computer.\nOrange cats are it",
+		"5. TAG\nType BOT 5 in the computer's\ncommand prompt. Orange is it",
 		"6. STYLE\nClaim hats at the\nNice Kitten Store",
 	]
 	for i in lessons.size():
@@ -758,47 +942,109 @@ func _build_stump() -> void:
 	build_root = self
 	_build_tutorial()
 
-func _screen_label(pos: Vector3, parent: Node, size: float) -> Label3D:
+func _screen_label(pos: Vector3, parent: Node, size: float, ink := Color.WHITE) -> Label3D:
 	var label := _text("", pos, parent, size)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
-	label.modulate = Color(0.6, 1.0, 0.55)
+	label.modulate = ink
+	label.outline_size = 0
 	return label
 
+# an unshaded colour, for things on the screen
+func _flat(c: Color) -> StandardMaterial3D:
+	var key := [c, "flat"]
+	if not materials.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = c
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		materials[key] = m
+	return materials[key]
+
+func _rect(x: float, y: float, w: float, h: float, z: float, c: Color) -> MeshInstance3D:
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(w, h, 0.004)
+	return _mesh(mesh, _flat(c), Vector3(x, y, z), pc)
+
+func _clickable(x: float, y: float, w: float, h: float, action: String, value: Variant) -> void:
+	hot.append({"rect": Rect2(x - w / 2.0, y - h / 2.0, w, h), "action": action, "value": value})
+
 func _build_computer() -> void:
-	var pc := Node3D.new()
+	pc = Node3D.new()
 	pc.position = Vector3(STUMP - 0.15, HIGH, 0)          # straight ahead when you spawn
 	pc.rotation.y = -PI / 2.0
 	build_root.add_child(pc)
-	var beige := Color(0.66, 0.62, 0.5)
-	var shade := Color(0.45, 0.42, 0.34)
+	var beige := Color(0.82, 0.8, 0.72)
+	var shade := Color(0.55, 0.53, 0.46)
 	var dark := Color(0.09, 0.09, 0.08)
-	# chunky monitor, neck and desk
-	_panel(pc, Vector3(0, 1.22, -0.09), Vector3(1.9, 1.1, 0.12), beige)
-	_panel(pc, Vector3(0, 1.24, -0.025), Vector3(1.68, 0.9, 0.02), dark)
-	_panel(pc, Vector3(0, 1.24, -0.012), Vector3(1.6, 0.82, 0.01), Color(0.02, 0.12, 0.04))
-	_panel(pc, Vector3(0.72, 0.73, -0.02), Vector3(0.06, 0.04, 0.02), Color(0.3, 1.0, 0.3))
-	_panel(pc, Vector3(0, 0.62, -0.09), Vector3(0.55, 0.14, 0.1), shade)
+	_panel(pc, Vector3(0, 1.22, -0.09), Vector3(1.82, 1.04, 0.12), beige)
+	_panel(pc, Vector3(0, 0.66, -0.09), Vector3(0.5, 0.14, 0.1), shade)
 	_panel(pc, Vector3(0, 0.1, 0.15), Vector3(0.9, 0.2, 0.45), shade)
-	menu_text = _screen_label(Vector3(-0.74, 1.6, 0), pc, 0.0024)
-	screen_text = _screen_label(Vector3(-0.26, 1.6, 0), pc, 0.0021)
+
+	# desktop: blue sky, green hill
+	_rect(0, 1.24, 1.62, 0.84, -0.024, Color(0.36, 0.6, 0.93))
+	_rect(0, 0.98, 1.62, 0.3, -0.02, Color(0.33, 0.66, 0.22))
+	# taskbar with a start button
+	_rect(0, 0.855, 1.62, 0.07, -0.012, Color(0.13, 0.36, 0.85))
+	_rect(-0.69, 0.855, 0.22, 0.07, -0.006, Color(0.23, 0.62, 0.2))
+	_text("start", Vector3(-0.69, 0.855, 0.004), pc, 0.0017)
+	_clickable(-0.69, 0.855, 0.22, 0.07, "page", "CMD")
+	# icons down the left
+	var icon_colours := [Color(0.95, 0.8, 0.3), Color(0.9, 0.95, 1.0), Color(0.9, 0.3, 0.6), Color(0.3, 0.8, 0.4),
+		Color(0.9, 0.55, 0.2), Color(0.95, 0.75, 0.6), Color(0.08, 0.08, 0.08)]
+	for i in PAGES.size():
+		var y := 1.6 - i * 0.104
+		_rect(-0.73, y, 0.07, 0.065, -0.006, icon_colours[i])
+		var label := _screen_label(Vector3(-0.68, y + 0.025, 0.004), pc, 0.0014)
+		label.text = ICONS[i]
+		label.outline_size = 6
+		_clickable(-0.65, y, 0.3, 0.095, "page", PAGES[i])
+	# the open window
+	_rect(0.15, 1.265, 1.27, 0.73, -0.008, Color(0.05, 0.3, 0.86))
+	window_back = _rect(0.15, 1.228, 1.24, 0.64, -0.002, Color(0.93, 0.92, 0.86))
+	window_title = _screen_label(Vector3(-0.46, 1.622, 0.006), pc, 0.0017)
+	_rect(0.735, 1.59, 0.07, 0.06, 0.0, Color(0.86, 0.26, 0.17))
+	_text("X", Vector3(0.735, 1.59, 0.008), pc, 0.0016)
+	_clickable(0.735, 1.59, 0.08, 0.07, "page", "ROOM")
+	screen_text = _screen_label(Vector3(-0.45, 1.53, 0.006), pc, 0.00155, Color.BLACK)
+	# mouse pointer
+	cursor = Node3D.new()
+	pc.add_child(cursor)
+	var arrow := PrismMesh.new()
+	arrow.size = Vector3(0.045, 0.065, 0.004)
+	var tip := _mesh(arrow, _flat(Color.WHITE), Vector3(0.012, -0.028, 0), cursor)
+	tip.rotation.z = 0.6
+	_move_cursor(cursor_at)
 
 	var board := Node3D.new()
 	board.position = Vector3(0, 0.43, 0.3)
 	board.rotation.x = deg_to_rad(-55)
 	pc.add_child(board)
-	_panel(board, Vector3(0.07, 0, -0.08), Vector3(2.16, 0.7, 0.08), beige)
+	_panel(board, Vector3(0.07, -0.07, -0.08), Vector3(2.16, 0.84, 0.08), beige)
 	var rows := ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"]
 	for r in rows.size():
 		for i in rows[r].length():
 			var key: String = rows[r][i]
 			_button(board, Vector3(-0.9 + i * 0.16 + r * 0.03, 0.23 - r * 0.155, 0), key, dark, "letter", key, 0.135)
+	_button(board, Vector3(-0.25, -0.39, 0), "SPACE", dark, "letter", " ", 0.8)
 	_button(board, Vector3(0.6, -0.08, 0), "DEL", Color(0.55, 0.12, 0.1), "delete", null, 0.18)
 	_button(board, Vector3(0.5, -0.235, 0), "ENTER", Color(0.1, 0.4, 0.15), "enter", null, 0.3)
 	for i in 3:
 		_button(board, Vector3(0.83, 0.23 - i * 0.155, 0), "OPT %d" % (i + 1), Color(0.75, 0.42, 0.1), "option", i, 0.2)
 	_button(board, Vector3(1.04, 0.23, 0), "UP", shade, "arrow", -1, 0.17)
 	_button(board, Vector3(1.04, 0.075, 0), "DOWN", shade, "arrow", 1, 0.17)
+
+	# mouse and mouse pad
+	pad = Node3D.new()
+	pad.position = Vector3(1.45, 0.45, 0.3)
+	pad.rotation.x = deg_to_rad(-55)
+	pc.add_child(pad)
+	_panel(pad, Vector3(0, 0, -0.04), Vector3(0.55, 0.45, 0.03), Color(0.1, 0.25, 0.65))
+	_text("paw here\ntrigger = click", Vector3(0, -0.29, 0), pad, 0.0015)
+	mouse = Node3D.new()
+	mouse.position = Vector3(0, 0, 0.035)
+	pad.add_child(mouse)
+	_ball(0.06, _material(beige), Vector3.ZERO, mouse).scale = Vector3(0.8, 1.2, 0.55)
+	_panel(mouse, Vector3(0, 0.035, 0.033), Vector3(0.006, 0.055, 0.006), dark)
 
 func _panel(parent: Node, pos: Vector3, size: Vector3, c: Color) -> void:
 	var mesh := BoxMesh.new()
@@ -874,6 +1120,8 @@ func _physics_process(delta: float) -> void:
 	_move_player(delta)
 	_change_area()
 	_check_buttons()
+	_check_mouse()
+	_sync_bots()
 	_move_bots(delta)
 	_check_tags(delta)
 	var game_on: bool = in_round and _mode_now() != "CASUAL"
@@ -1007,6 +1255,7 @@ func _move_player(delta: float) -> void:
 		if not input.is_empty():
 			hands[i].global_basis = input.basis
 			_curl(hands[i], input.trigger, input.grip)
+			trigger[i] = input.trigger
 		var target := head + offset * reach_scale
 		# pulling away from the surface lets go straight away
 		if planted[i] != null:
@@ -1030,7 +1279,7 @@ func _move_player(delta: float) -> void:
 		hands[i].global_position = planted[i]
 
 	if touching > 0:
-		var wanted := (push / touching / delta).limit_length(MAX_SPEED)
+		var wanted := (push / touching / delta).limit_length(MAX_SPEED * (1.8 if super_speed else 1.0))
 		player.velocity = wanted
 		player.move_and_slide()
 		recent.append(wanted)
@@ -1044,9 +1293,12 @@ func _move_player(delta: float) -> void:
 				total += v
 			var launch := total / recent.size()
 			if launch.length() > 1.0:
-				player.velocity = (launch * LAUNCH).limit_length(MAX_SPEED)
+				player.velocity = (launch * LAUNCH * (1.3 if super_speed else 1.0)).limit_length(MAX_SPEED * (1.8 if super_speed else 1.0))
 			recent.clear()
-		player.velocity.y -= GRAVITY * delta
+		if fly and controllers[1].get_float("trigger") > 0.5:
+			player.velocity = -camera.global_basis.z * 8.0
+		else:
+			player.velocity.y -= GRAVITY * delta
 		if player.is_on_floor():
 			player.velocity.x = move_toward(player.velocity.x, 0, 6 * delta)
 			player.velocity.z = move_toward(player.velocity.z, 0, 6 * delta)
@@ -1061,6 +1313,8 @@ func _move_player(delta: float) -> void:
 		recent.clear()
 
 func _in_bounds(p: Vector3) -> bool:
+	if p.y > 55.0:
+		return absf(p.x) < 6.6 and absf(p.z) < 6.6 and p.y > DEV_AT.y - 1.0 and p.y < DEV_AT.y + 6.1
 	if p.y > 25.0:
 		return absf(p.x) < 6.1 and absf(p.z) < 11.1 and p.y > SKY.y - 1.0 and p.y < SKY.y + 8.1
 	if p.x < -ARENA + 0.6 and p.y > HIGH - 1.0:
@@ -1199,18 +1453,36 @@ func _critter(material: Material) -> Node3D:
 	return root
 
 func _active() -> int:
-	return bot_count if bots_on else 0
+	return mini(bot_count, bots.size())
 
 func _build_bots() -> void:
-	for i in BOT_NAMES.size():
+	_sync_bots()
+	_reset_round()
+
+# adds a couple of bots per frame so a big number never freezes the game
+func _sync_bots() -> void:
+	while bots.size() > bot_count:
+		bots.pop_back().queue_free()
+		bot_skins.pop_back()
+		bot_it.pop_back()
+	for n in mini(2, bot_count - bots.size()):
+		var i := bots.size()
 		var material := _textured(StandardMaterial3D.new(), "fur", 2.5, false)
+		material.albedo_color = COLOURS[(i + 2) % COLOURS.size()]
 		var bot := _critter(material)
-		bot.get_node("Tag").text = BOT_NAMES[i]
+		bot.get_node("Tag").text = BOT_NAMES[i % BOT_NAMES.size()] + (str(i / BOT_NAMES.size() + 1) if i >= BOT_NAMES.size() else "")
 		add_child(bot)
 		bots.append(bot)
 		bot_skins.append(material)
 		bot_it.append(false)
-	_reset_round()
+		_place_bot(i)
+
+func _place_bot(i: int) -> void:
+	var a := PI + (i % 9 - 4) * 0.3
+	bots[i].position = Vector3(sin(a), 0, cos(a)) * (11.0 + (i / 9) % 8 * 1.5)
+	if area == Area.CITY:
+		bots[i].position = Vector3(-ARENA - 6.0 - (i % 3) * 5.0, HIGH, ((i / 3) % 3 - 1) * 5.0 + 1.5)
+	bots[i].visible = area != Area.SKY_ROOM
 
 func _reset_round() -> void:
 	in_round = false
@@ -1218,11 +1490,7 @@ func _reset_round() -> void:
 	cooldown = 0.0
 	result_time = 0.0
 	for i in bots.size():
-		var a := PI + (i - 4) * 0.3
-		bots[i].position = Vector3(sin(a), 0, cos(a)) * 11.0
-		if area == Area.CITY:
-			bots[i].position = Vector3(-ARENA - 6.0 - (i % 3) * 5.0, HIGH, (i / 3 - 1) * 5.0 + 1.5)
-		bots[i].visible = i < _active() and area != Area.SKY_ROOM
+		_place_bot(i)
 		bot_it[i] = false
 	if not bots.is_empty():
 		_paint()
@@ -1331,7 +1599,7 @@ func _check_tags(delta: float) -> void:
 		hud.text = ""
 		if _outside(me):
 			if _mode_now() != "CASUAL" and _active() == 0:
-				hud.text = "No players yet: turn on bots\nat the computer, under SETTINGS"
+				hud.text = "No players yet: type BOT 5 in the\ncomputer's command prompt"
 			else:
 				_start_round()
 		return
