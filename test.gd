@@ -125,6 +125,9 @@ func run() -> void:
 		panel.visible = true
 	game.mod_menu.visible = true
 	for b in game.buttons:
+		for panel in game.menu_panels.values():
+			panel.visible = true
+		game.mod_menu.visible = true
 		game.hands[0].global_position = b.node.global_position
 		game.hands[0].visible = true
 		b.down = [false, false]
@@ -283,6 +286,7 @@ func run() -> void:
 	# a second player on a real server
 	game.bot_count = 3
 	game.server_url = "ws://127.0.0.1:8765"
+	game.private_lobby = false     # an earlier check made a private room
 	game._connect()
 	var friend = load("res://net.gd").new()
 	root.add_child(friend)
