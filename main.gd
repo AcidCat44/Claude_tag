@@ -1081,12 +1081,12 @@ func _build_computer() -> void:
 	var icon_colours := [Color(0.95, 0.8, 0.3), Color(0.9, 0.95, 1.0), Color(0.9, 0.3, 0.6), Color(0.3, 0.8, 0.4),
 		Color(0.9, 0.55, 0.2), Color(0.95, 0.75, 0.6), Color(0.08, 0.08, 0.08), Color(0.6, 0.35, 0.85)]
 	for i in PAGES.size():
-		var y := 1.6 - i * 0.104
+		var y := 1.605 - i * 0.096
 		_rect(-0.745, y, 0.055, 0.055, -0.006, icon_colours[i])
 		var label := _screen_label(Vector3(-0.71, y + 0.02, 0.004), pc, 0.00112)
 		label.text = ICONS[i]
 		label.outline_size = 6
-		_clickable(-0.65, y, 0.3, 0.095, "page", PAGES[i])
+		_clickable(-0.65, y, 0.3, 0.09, "page", PAGES[i])
 	# the open window
 	_rect(0.15, 1.265, 1.27, 0.73, -0.008, Color(0.05, 0.3, 0.86))
 	window_back = _rect(0.15, 1.228, 1.24, 0.64, -0.002, Color(0.93, 0.92, 0.86))

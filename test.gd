@@ -260,7 +260,7 @@ func run() -> void:
 
 	# clicking with the mouse
 	game._press("page", "ROOM")
-	game._move_cursor(Vector2(-0.65, 1.6 - 3 * 0.104))
+	game._move_cursor(Vector2(-0.65, 1.605 - 3 * 0.096))
 	game._click()
 	expect(game.page == "MODE", "clicking an icon opens its window")
 	game._move_cursor(Vector2(0.735, 1.59))
