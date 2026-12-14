@@ -12,7 +12,7 @@ const STUMP := 4.0          # inner radius of the clubhouse
 const SAFE := 4.7           # no tagging closer to the middle than this
 const HIGH := 5.0           # height of the stump floor
 const PINK := Color(1.0, 0.55, 0.65)
-const SCREEN := Color(0.05, 0.3, 0.09)
+const SCREEN := Color(0.06, 0.4, 0.11)
 const WOOD_SHADER := """
 shader_type spatial;
 varying vec3 at;
@@ -28,6 +28,7 @@ void fragment() {
 	float ring = smoothstep(0.15, 0.95, sin(grain * 17.0) * 0.5 + 0.5);
 	float wide = 0.5 + 0.5 * sin(grain * 5.3 + 1.7);
 	ALBEDO = mix(vec3(0.13, 0.055, 0.025), vec3(0.36, 0.19, 0.085), ring * 0.7 + wide * 0.3);
+	EMISSION = ALBEDO * 0.45;
 	ROUGHNESS = 1.0;
 }
 """
@@ -178,6 +179,8 @@ func _material(c: Color) -> StandardMaterial3D:
 		var m := StandardMaterial3D.new()
 		m.albedo_color = c
 		m.roughness = 1.0
+		if c == SCREEN:
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		materials[c] = m
 	return materials[c]
 
@@ -337,7 +340,7 @@ func _build_clubhouse() -> void:
 	_panel(desk, Vector3(0, 0.95, -0.02), Vector3(0.9, 0.65, 0.08), Color(0.08, 0.08, 0.09))
 	_panel(desk, Vector3(0, 0.95, 0.025), Vector3(0.76, 0.52, 0.02), SCREEN)
 	_panel(desk, Vector3(0, 0.45, 0.08), Vector3(0.8, 0.07, 0.3), Color(0.12, 0.12, 0.13))
-	_text("CLAUDE TAG\n> meow_", Vector3(0, 0.95, 0.045), desk, 0.0018)
+	_text("CLAUDE TAG\n> meow_", Vector3(0, 0.95, 0.045), desk, 0.0024)
 
 	var colours := _board(3, "PICK YOUR COLOUR")
 	for i in COLOURS.size():
@@ -348,19 +351,19 @@ func _build_clubhouse() -> void:
 	add_child(preview)
 
 	var keys := _board(4, "")
-	name_text = _text("", Vector3(0, 1.45, 0), keys)
+	name_text = _text("", Vector3(0, 1.45, 0), keys, 0.0032)
 	var letters := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	for i in letters.length():
 		_button(keys, Vector3(-0.6 + (i % 7) * 0.2, 1.15 - (i / 7) * 0.2, 0), letters[i], Color(0.2, 0.2, 0.24), "letter", letters[i])
 	_button(keys, Vector3(0.5, 0.55, 0), "DEL", Color(0.6, 0.15, 0.15), "delete", null)
 
 	var modes := _board(6, "")
-	mode_text = _text("", Vector3(0, 1.35, 0), modes)
+	mode_text = _text("", Vector3(0, 1.33, 0), modes, 0.0032)
 	for i in MODES.size():
 		_button(modes, Vector3(0, 0.95 - i * 0.3, 0), MODES[i], Color(0.15, 0.35, 0.5), "mode", i, 0.8)
 
 	var lobby := _board(7, "")
-	lobby_text = _text("", Vector3(0, 1.3, 0), lobby)
+	lobby_text = _text("", Vector3(0, 1.3, 0), lobby, 0.0027)
 	_button(lobby, Vector3(0, 0.85, 0), "PUBLIC", Color(0.2, 0.45, 0.2), "lobby", false, 0.8)
 	_button(lobby, Vector3(0, 0.55, 0), "PRIVATE", Color(0.45, 0.2, 0.45), "lobby", true, 0.8)
 
@@ -375,7 +378,7 @@ func _board(segment: int, title: String) -> Node3D:
 		_panel(board, Vector3(0, 0.95, -0.07), Vector3(1.7, 1.5, 0.03), Color(0.08, 0.08, 0.09))
 		_panel(board, Vector3(0, 0.95, -0.055), Vector3(1.6, 1.4, 0.02), SCREEN)
 	if title != "":
-		_text(title, Vector3(0, 1.3, 0), board)
+		_text(title, Vector3(0, 1.3, 0), board, 0.0032)
 	return board
 
 func _panel(parent: Node, pos: Vector3, size: Vector3, c: Color) -> void:
@@ -390,7 +393,7 @@ func _button(board: Node3D, pos: Vector3, words: String, c: Color, action: Strin
 	mesh.size = Vector3(width, 0.17, 0.08)
 	var node := _mesh(mesh, _material(c), pos, board)
 	if words != "":
-		_text(words, Vector3(0, 0, 0.045), node, 0.0018)
+		_text(words, Vector3(0, 0, 0.045), node, 0.0027)
 	buttons.append({"node": node, "half": mesh.size / 2.0, "action": action, "value": value, "down": [false, false]})
 
 func _check_buttons() -> void:

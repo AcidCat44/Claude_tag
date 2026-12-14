@@ -16,7 +16,7 @@ func run() -> void:
 	var h: float = game.HIGH
 	var views := {
 		"inside": [Vector3(0, h + 1.4, 2.6), Vector3(0, h + 0.9, -3)],
-		"outside": [Vector3(9, 4.5, 13), Vector3(0, 4, 0)],
+		"outside": [Vector3(4.5, 5.0, 12.5), Vector3(1.5, 3.5, 0)],
 		"cat": [game.preview.position * 0.55 + Vector3(0, h * 0.45 + 0.9, 0), game.preview.position + Vector3(0, 0.55, 0)],
 	}
 	for title in views:
