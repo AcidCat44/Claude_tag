@@ -506,11 +506,6 @@ func _wood(pos: Vector3, size: Vector3, turn: float, material: Material) -> void
 	var body := build_root.get_child(build_root.get_child_count() - 1)
 	(body.get_child(1) as MeshInstance3D).material_override = material
 
-func _wood(pos: Vector3, size: Vector3, turn: float, material: Material) -> void:
-	_block(pos, size, Color.BLACK, turn)
-	var body := build_root.get_child(build_root.get_child_count() - 1)
-	(body.get_child(1) as MeshInstance3D).material_override = material
-
 func _sign(words: String, pos: Vector3, turn: float, size := 0.0035) -> Label3D:
 	var board := Node3D.new()
 	board.position = pos
