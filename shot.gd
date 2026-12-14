@@ -1,0 +1,27 @@
+extends SceneTree
+# Takes pictures of the game during the build, to check how it looks.
+
+func _initialize() -> void:
+	run()
+
+func run() -> void:
+	var game = load("res://main.tscn").instantiate()
+	root.add_child(game)
+	var camera := Camera3D.new()
+	camera.fov = 90
+	root.add_child(camera)
+	DirAccess.make_dir_absolute("res://shots")
+	var h: float = game.HIGH
+	var views := {
+		"inside": [Vector3(0, h + 1.4, 2.6), Vector3(0, h + 0.9, -3)],
+		"outside": [Vector3(9, 4.5, 13), Vector3(0, 4, 0)],
+		"cat": [game.preview.position * 0.55 + Vector3(0, h * 0.45 + 0.9, 0), game.preview.position + Vector3(0, 0.55, 0)],
+	}
+	for title in views:
+		camera.position = views[title][0]
+		camera.look_at(views[title][1])
+		camera.make_current()
+		for i in 20:
+			await process_frame
+		root.get_texture().get_image().save_png("res://shots/%s.png" % title)
+	quit()

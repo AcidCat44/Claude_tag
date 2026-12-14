@@ -18,12 +18,12 @@ func run() -> void:
 	var game = load("res://main.tscn").instantiate()
 	root.add_child(game)
 	await ticks(90)
-	var rest: float = game.player.position.y
+	var rest: float = game.player.position.y - game.HIGH
 	expect(rest > 0.6 and rest < 0.85, "player rests on the floor (%.2f)" % rest)
 
 	game.test_hands = [Vector3(-0.3, -0.9, -0.2), Vector3(0.3, -0.9, -0.2)]
 	await ticks(5)
-	expect(game.player.position.y > rest + 0.15, "pushing down lifts you (%.2f)" % game.player.position.y)
+	expect(game.player.position.y > game.HIGH + rest + 0.15, "pushing down lifts you (%.2f)" % game.player.position.y)
 
 	var high: float = game.player.position.y
 	for i in 6:

@@ -10,16 +10,38 @@ const BOT_SPEED := 2.4
 const ARENA := 24.0
 const STUMP := 4.0          # inner radius of the clubhouse
 const SAFE := 4.7           # no tagging closer to the middle than this
+const HIGH := 5.0           # height of the stump floor
+const PINK := Color(1.0, 0.55, 0.65)
+const SCREEN := Color(0.05, 0.3, 0.09)
+const WOOD_SHADER := """
+shader_type spatial;
+varying vec3 at;
+varying vec3 facing;
+void vertex() {
+	at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	facing = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+}
+void fragment() {
+	float angle = atan(at.x, at.z);
+	float grain = abs(normalize(facing).y) > 0.5 ? length(at.xz) : at.y + 0.18 * sin(angle * 3.0);
+	grain += 0.05 * sin(angle * 9.0 + at.y * 4.0) + 0.025 * sin(angle * 23.0);
+	float ring = smoothstep(0.15, 0.95, sin(grain * 17.0) * 0.5 + 0.5);
+	float wide = 0.5 + 0.5 * sin(grain * 5.3 + 1.7);
+	ALBEDO = mix(vec3(0.13, 0.055, 0.025), vec3(0.36, 0.19, 0.085), ring * 0.7 + wide * 0.3);
+	ROUGHNESS = 1.0;
+}
+"""
 const INFECTED := Color(1.0, 0.25, 0.05)
 const COLOURS: Array[Color] = [Color(0.85, 0.47, 0.34), Color(0.9, 0.15, 0.15), Color(0.95, 0.8, 0.15),
 	Color(0.2, 0.75, 0.3), Color(0.15, 0.45, 0.9), Color(0.6, 0.3, 0.85), Color(0.95, 0.95, 0.95), Color(0.12, 0.12, 0.12)]
 const MODES := ["TAG", "INFECTION", "CASUAL"]
 
 var player: CharacterBody3D
+var chest: MeshInstance3D
 var body_shape: CollisionShape3D
 var camera: XRCamera3D
 var controllers: Array[XRController3D] = []
-var hands: Array[MeshInstance3D] = []
+var hands: Array[Node3D] = []
 var planted: Array = [null, null]
 var normals: Array = [Vector3.UP, Vector3.UP]
 var recent: Array[Vector3] = []
@@ -270,25 +292,58 @@ func _build_world() -> void:
 
 # ---------- stump clubhouse ----------
 
+func _wood(pos: Vector3, size: Vector3, turn: float, material: Material) -> void:
+	_block(pos, size, Color.BLACK, turn)
+	var body := get_child(get_child_count() - 1)
+	(body.get_child(1) as MeshInstance3D).material_override = material
+
 func _build_clubhouse() -> void:
-	var wood := Color(0.42, 0.28, 0.16)
-	var floor_disc := CylinderMesh.new()
-	floor_disc.top_radius = STUMP
-	floor_disc.bottom_radius = STUMP
-	floor_disc.height = 0.01
-	_mesh(floor_disc, _material(Color(0.62, 0.45, 0.26)), Vector3(0, 0.005, 0), self)
+	var shader := Shader.new()
+	shader.code = WOOD_SHADER
+	var wood := ShaderMaterial.new()
+	wood.shader = shader
+	var bark := Color(0.3, 0.19, 0.11)
+	# giant trunk holding the room up; its top is the floor
+	_trunk(Vector3.ZERO, STUMP + 0.4, HIGH, bark)
+	var disc := CylinderMesh.new()
+	disc.top_radius = STUMP + 0.3
+	disc.bottom_radius = STUMP + 0.3
+	disc.height = 0.02
+	_mesh(disc, wood, Vector3(0, HIGH + 0.005, 0), self)
+	# ceiling
+	var roof := CylinderShape3D.new()
+	roof.radius = STUMP + 0.5
+	roof.height = 0.4
+	var lid := CylinderMesh.new()
+	lid.top_radius = roof.radius
+	lid.bottom_radius = roof.radius
+	lid.height = roof.height
+	_solid(roof, lid, bark, Vector3(0, HIGH + 3.0, 0), 0.0, "wood")
+	(get_child(get_child_count() - 1).get_child(1) as MeshInstance3D).material_override = wood
 	var width := 2.0 * (STUMP + 0.4) * tan(PI / 10.0)
 	for i in range(1, 10):     # segment 0 is left open as the door
 		var a := i * TAU / 10.0
 		var out := Vector3(sin(a), 0, cos(a))
-		_block(out * (STUMP + 0.2) + Vector3.UP * 1.3, Vector3(width, 2.6, 0.4), wood, a)
-		_block(out * (STUMP + 0.85) + Vector3.UP * 0.2, Vector3(0.6, 0.4, 1.0), wood, a)
+		_wood(out * (STUMP + 0.2) + Vector3.UP * (HIGH + 1.4), Vector3(width, 2.8, 0.4), a, wood)
+	_wood(Vector3(0, HIGH + 2.4, STUMP + 0.2), Vector3(width, 0.8, 0.4), 0.0, wood)
+	# porch, then little platforms spiralling down to the ground
+	_block(Vector3(0, HIGH - 0.125, STUMP + 1.2), Vector3(2.0, 0.25, 1.8), bark)
+	for k in range(1, 9):
+		var a := k * 0.34
+		var out := Vector3(sin(a), 0, cos(a))
+		_block(out * (STUMP + 1.1) + Vector3.UP * (HIGH - k * 0.58 - 0.125), Vector3(1.2, 0.25, 1.3), Color(0.55, 0.38, 0.2), a)
+	# little computer at the back, with a green screen
+	var desk := _board(5, "")
+	_panel(desk, Vector3(0, 0.95, -0.02), Vector3(0.9, 0.65, 0.08), Color(0.08, 0.08, 0.09))
+	_panel(desk, Vector3(0, 0.95, 0.025), Vector3(0.76, 0.52, 0.02), SCREEN)
+	_panel(desk, Vector3(0, 0.45, 0.08), Vector3(0.8, 0.07, 0.3), Color(0.12, 0.12, 0.13))
+	_text("CLAUDE TAG\n> meow_", Vector3(0, 0.95, 0.045), desk, 0.0018)
 
 	var colours := _board(3, "PICK YOUR COLOUR")
 	for i in COLOURS.size():
 		_button(colours, Vector3(-0.45 + (i % 4) * 0.3, 0.85 - (i / 4) * 0.3, 0), "", COLOURS[i], "colour", i)
 	preview = _critter(skin)
-	preview.position = Vector3(sin(TAU * 0.2), 0, cos(TAU * 0.2)) * 3.0
+	preview.position = Vector3(sin(TAU * 0.2) * 3.0, HIGH, cos(TAU * 0.2) * 3.0)
 	preview.rotation.y = TAU * 0.2 + PI
 	add_child(preview)
 
@@ -315,9 +370,18 @@ func _board(segment: int, title: String) -> Node3D:
 	board.position = Vector3(sin(a), 0, cos(a)) * (STUMP - 0.1)
 	board.rotation.y = a + PI      # face the middle
 	add_child(board)
+	board.position.y = HIGH
+	if segment != 5:
+		_panel(board, Vector3(0, 0.95, -0.07), Vector3(1.7, 1.5, 0.03), Color(0.08, 0.08, 0.09))
+		_panel(board, Vector3(0, 0.95, -0.055), Vector3(1.6, 1.4, 0.02), SCREEN)
 	if title != "":
 		_text(title, Vector3(0, 1.3, 0), board)
 	return board
+
+func _panel(parent: Node, pos: Vector3, size: Vector3, c: Color) -> void:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	_mesh(mesh, _material(c), pos, parent)
 
 func _button(board: Node3D, pos: Vector3, words: String, c: Color, action: String, value: Variant, width := 0.17) -> void:
 	if action == "colour":
@@ -346,7 +410,7 @@ func _check_buttons() -> void:
 
 func _build_player() -> void:
 	player = CharacterBody3D.new()
-	player.position = Vector3(0, 0.75, 0)
+	player.position = Vector3(0, HIGH + 0.75, 0)
 	player.collision_layer = 2
 	player.collision_mask = 1
 	player.floor_snap_length = 0.0      # never glue the body to the ground
@@ -363,13 +427,16 @@ func _build_player() -> void:
 	origin.add_child(camera)
 	hud = _text("", Vector3(0, -0.28, -1.2), camera, 0.0016)
 	hud.no_depth_test = true
+	chest = _ball(0.17, skin, Vector3.ZERO, player)
+	chest.top_level = true
 	for tracker in ["left_hand", "right_hand"]:
 		var c := XRController3D.new()
 		c.tracker = tracker
 		c.pose = "grip"
 		origin.add_child(c)
 		controllers.append(c)
-		var hand := _ball(HAND_RADIUS, skin, Vector3.ZERO, player)
+		var hand := _paw(skin)
+		player.add_child(hand)
 		hand.top_level = true
 		hand.visible = false
 		hands.append(hand)
@@ -387,6 +454,9 @@ func _physics_process(delta: float) -> void:
 func _move_player(delta: float) -> void:
 	var head := camera.global_position
 	body_shape.global_position = head + Vector3.DOWN * 0.45
+	var back := camera.global_basis.z
+	back.y = 0
+	chest.global_position = head + Vector3.DOWN * 0.48 + back.normalized() * 0.12
 	var space := get_world_3d().direct_space_state
 	var push := Vector3.ZERO
 	var touching := 0
@@ -396,6 +466,7 @@ func _move_player(delta: float) -> void:
 		if not tracked:
 			planted[i] = null
 			continue
+		hands[i].global_basis = controllers[i].global_basis
 		var offset: Vector3 = test_hands[i] if not test_hands.is_empty() else controllers[i].global_position - head
 		var target := head + offset * (ARM_LENGTH if test_hands.is_empty() else 1.0)
 		# pulling away from the surface lets go straight away
@@ -442,26 +513,63 @@ func _move_player(delta: float) -> void:
 			player.velocity.z = move_toward(player.velocity.z, 0, 6 * delta)
 		player.move_and_slide()
 	if player.global_position.y < -10:
-		player.global_position = Vector3(0, 1, 0)
+		player.global_position = Vector3(0, HIGH + 1.0, 0)
 		player.velocity = Vector3.ZERO
 
 # ---------- bots and game modes ----------
 
+func _stretched(radius: float, material: Material, pos: Vector3, parent: Node, stretch: Vector3) -> void:
+	_ball(radius, material, pos, parent).scale = stretch
+
+func _paw(material: Material) -> Node3D:
+	var root := Node3D.new()
+	_stretched(HAND_RADIUS, material, Vector3.ZERO, root, Vector3(1.0, 0.75, 1.1))
+	for x in [-0.048, 0.0, 0.048]:
+		_ball(0.032, material, Vector3(x, 0, -0.08), root)
+		_ball(0.015, _material(PINK), Vector3(x, -0.027, -0.09), root)
+	_stretched(0.035, _material(PINK), Vector3(0, -0.052, 0.01), root, Vector3(1.1, 0.5, 1.0))
+	return root
+
 func _critter(material: Material) -> Node3D:
 	var root := Node3D.new()
-	_ball(0.32, material, Vector3(0, 0.34, 0), root)
-	_ball(0.22, material, Vector3(0, 0.75, 0), root)
+	var pink := _material(PINK)
+	var white := _material(Color(0.95, 0.93, 0.88))
+	_stretched(0.25, material, Vector3(0, 0.33, -0.02), root, Vector3(1.0, 1.15, 0.95))
+	_stretched(0.17, white, Vector3(0, 0.3, 0.12), root, Vector3(0.9, 1.15, 0.7))
+	_stretched(0.24, material, Vector3(0, 0.74, 0.03), root, Vector3(1.1, 0.92, 0.95))
+	_stretched(0.09, white, Vector3(0, 0.68, 0.22), root, Vector3(1.3, 0.8, 0.8))
+	_ball(0.025, pink, Vector3(0, 0.715, 0.295), root)
 	for side in [-1.0, 1.0]:
-		_ball(0.05, _material(Color.WHITE), Vector3(side * 0.08, 0.8, 0.19), root)
-		_ball(0.025, _material(Color.BLACK), Vector3(side * 0.08, 0.8, 0.235), root)
-		_ball(0.11, material, Vector3(side * 0.38, 0.2, 0.08), root)
-	var tag := _text("", Vector3(0, 1.15, 0), root, 0.003)
+		# ears
+		for ear in [[0.11, 0.2, material, 0.0], [0.065, 0.13, pink, 0.045]]:
+			var cone := CylinderMesh.new()
+			cone.top_radius = 0.0
+			cone.bottom_radius = ear[0]
+			cone.height = ear[1]
+			var node := _mesh(cone, ear[2], Vector3(side * 0.16, 0.97 - ear[3] * 0.3, 0.02 + ear[3]), root)
+			node.rotation.z = -side * 0.35
+		_ball(0.055, _material(Color(0.55, 0.85, 0.2)), Vector3(side * 0.1, 0.79, 0.215), root)
+		_stretched(0.03, _material(Color.BLACK), Vector3(side * 0.1, 0.79, 0.262), root, Vector3(0.45, 1.3, 0.5))
+		for k in [-1.0, 0.0, 1.0]:
+			var whisker := BoxMesh.new()
+			whisker.size = Vector3(0.2, 0.006, 0.006)
+			var hair := _mesh(whisker, white, Vector3(side * 0.2, 0.69 + k * 0.025, 0.26), root)
+			hair.rotation = Vector3(0, side * 0.3, side * k * 0.18)
+		# arms and feet
+		_stretched(0.08, material, Vector3(side * 0.25, 0.3, 0.07), root, Vector3(0.9, 1.8, 0.9))
+		_ball(0.085, white, Vector3(side * 0.27, 0.15, 0.1), root)
+		_stretched(0.1, material, Vector3(side * 0.14, 0.08, 0.08), root, Vector3(1.0, 0.75, 1.35))
+	# curly tail
+	for k in 12:
+		var t := k / 11.0
+		_ball(0.065 - t * 0.015, white if k > 9 else material, Vector3(sin(t * 2.5) * 0.12, 0.18 + t * t * 0.7, -0.24 - sin(t * PI) * 0.25), root)
+	var tag := _text("", Vector3(0, 1.25, 0), root, 0.003)
 	tag.name = "Tag"
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	return root
 
 func _build_bots() -> void:
-	var names := ["PIP", "MOSS", "BEAN", "FERN"]
+	var names := ["MITTENS", "MOSS", "BEAN", "BISCUIT"]
 	for i in names.size():
 		var material := StandardMaterial3D.new()
 		var bot := _critter(material)

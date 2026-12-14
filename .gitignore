@@ -3,3 +3,4 @@ android/
 addons/
 build/
 *.keystore
+shots/
