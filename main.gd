@@ -15,10 +15,11 @@ const PINK := Color(1.0, 0.55, 0.65)
 const SCREEN := Color(0.06, 0.4, 0.11)
 const WOOD_SHADER := """
 shader_type spatial;
+uniform vec3 centre;
 varying vec3 at;
 varying vec3 facing;
 void vertex() {
-	at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - centre;
 	facing = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 }
 void fragment() {
@@ -37,11 +38,16 @@ const COLOURS: Array[Color] = [Color(0.85, 0.47, 0.34), Color(0.9, 0.15, 0.15), 
 	Color(0.2, 0.75, 0.3), Color(0.15, 0.45, 0.9), Color(0.6, 0.3, 0.85), Color(0.95, 0.95, 0.95), Color(0.12, 0.12, 0.12)]
 const MODES := ["TAG", "INFECTION", "CASUAL"]
 const ROUND_TIME := 90.0    # infection: last this long and the survivors win
-const PAGES := ["ROOM", "NAME", "COLOUR", "MODE", "TURN", "MOVEMENT"]
+const PAGES := ["ROOM", "NAME", "COLOUR", "MODE", "TURN", "MOVEMENT", "SETTINGS", "DEV"]
 const TURNS := ["SNAP", "SMOOTH", "OFF"]
 const ITEMS := ["TOP HAT", "PARTY HAT", "CROWN", "GLASSES", "BOW TIE", "HEADPHONES"]
 const HATS := ["TOP HAT", "PARTY HAT", "CROWN"]
 const CODES := [["ORANGE", "852"], ["BLACK", "111"], ["WHITE", "999"], ["PINK", "967"], ["BLUE", "148"], ["GREEN", "274"]]
+const STUMP_AT := Vector3(-ARENA + STUMP + 0.4, 0, 0)    # against the city-side wall
+const DEV_AT := Vector3(0, 40, 0)
+const BOT_NAMES := ["MITTENS", "MOSS", "BEAN", "BISCUIT", "PEPPER", "SOCKS", "WAFFLES", "PUDDING", "NOODLE"]
+# Sideloaded apps can't check Meta usernames, so the dev room uses a passcode (stored scrambled)
+const DEV_HASH := "a5050b697d4304f48a146f6438f93add50f5d741ce69c0f6d3ec67caea78958e"
 const HAND_TRACKERS: Array[StringName] = [&"/user/hand_tracker/left", &"/user/hand_tracker/right"]
 
 var player: CharacterBody3D
@@ -80,9 +86,20 @@ var use_hands := true
 var worn: Array = []
 var stick_used := false
 var origin: XROrigin3D
-var mirror: Node3D
-var code_text: Label3D
 var textures := {}
+var build_root: Node
+var mirrors: Array[Node3D] = []
+var code_texts: Array[Label3D] = []
+var bots_on := false
+var bot_count := 4
+var dev := false
+var dev_typed := ""
+var fly := false
+var super_speed := false
+var music: AudioStreamPlayer
+var hand_mode := [false, false]
+var last_rel: Array = [null, null]
+var settle := [0, 0]
 var private_lobby := false
 var room_code := ""
 var buttons: Array = []
@@ -102,8 +119,16 @@ func _ready() -> void:
 	_load_settings()
 	skin = _textured(StandardMaterial3D.new(), "fur", 2.5, false)
 	_make_sounds()
+	build_root = self
+	music = AudioStreamPlayer.new()
+	var song: AudioStreamOggVorbis = load("res://music.ogg")
+	song.loop = true
+	music.stream = song
+	music.volume_db = -8.0
+	add_child(music)
 	_build_world()
-	_build_clubhouse()
+	_build_stump()
+	_build_dev_room()
 	_build_player()
 	_build_bots()
 	_apply_settings()
@@ -119,6 +144,9 @@ func _load_settings() -> void:
 		turn_mode = clampi(int(file.get_value("player", "turn", 0)), 0, TURNS.size() - 1)
 		use_hands = bool(file.get_value("player", "hands", true))
 		worn = Array(file.get_value("player", "worn", []))
+		bots_on = bool(file.get_value("player", "bots", false))
+		bot_count = clampi(int(file.get_value("player", "bot_count", 4)), 1, BOT_NAMES.size())
+		dev = bool(file.get_value("player", "dev", false))
 
 func _code() -> String:
 	return "%d%d%d" % rgb
@@ -150,9 +178,18 @@ func _apply_settings() -> void:
 		"TURN":
 			screen_text.text = "TURNING: %s\n\nRIGHT THUMBSTICK\nOPTION 1 = SNAP\nOPTION 2 = SMOOTH\nOPTION 3 = OFF" % TURNS[turn_mode]
 		"MOVEMENT":
-			screen_text.text = "HAND TRACKING: %s\n\nOPTION 1 = ON\nOPTION 2 = OFF\n\nPUT CONTROLLERS DOWN\nTO USE YOUR HANDS" % ("ON" if use_hands else "OFF")
-	code_text.text = "YOUR CODE: %s" % _code()
-	for cat in [preview, mirror]:
+			screen_text.text = "HAND TRACKING: %s\n\nOPTION 1 = ON\nOPTION 2 = OFF\nENTER = SWITCH\n\nOFF NEEDS CONTROLLERS" % ("ON" if use_hands else "OFF")
+	match page:
+		"SETTINGS":
+			screen_text.text = "BOTS: %s\nAMOUNT: %d\n\nOPTION 1 = ON / OFF\nPRESS 1 TO 9 FOR AMOUNT" % ["ON" if bots_on else "OFF", bot_count]
+		"DEV":
+			if dev:
+				screen_text.text = "DEV ACCESS: YES\n\nOPTION 1 = GO TO DEV ROOM"
+			else:
+				screen_text.text = "DEV ROOM LOCKED\n\nTYPE THE PASSCODE\n%s\nTHEN PRESS ENTER" % "*".repeat(dev_typed.length())
+	for label in code_texts:
+		label.text = "YOUR CODE: %s" % _code()
+	for cat in [preview] + mirrors:
 		cat.get_node("Tag").text = player_name
 		_dress(cat)
 	var file := ConfigFile.new()
@@ -162,6 +199,9 @@ func _apply_settings() -> void:
 	file.set_value("player", "turn", turn_mode)
 	file.set_value("player", "hands", use_hands)
 	file.set_value("player", "worn", worn)
+	file.set_value("player", "bots", bots_on)
+	file.set_value("player", "bot_count", bot_count)
+	file.set_value("player", "dev", dev)
 	file.save("user://settings.cfg")
 
 func _press(action: String, value: Variant) -> void:
@@ -182,16 +222,36 @@ func _press(action: String, value: Variant) -> void:
 			if page == "COLOUR" and value.is_valid_int():
 				rgb[channel] = int(value)
 				channel = (channel + 1) % 3
+			elif page == "SETTINGS":
+				if value.is_valid_int() and value != "0":
+					bot_count = int(value)
+					_reset_round()
+			elif page == "DEV":
+				if dev_typed.length() < 10:
+					dev_typed += value
 			elif page == "NAME" and player_name.length() < 12:
 				player_name += value
 			elif page == "ROOM" and typed.length() < 4:
 				typed += value
 		"delete":
+			if page == "DEV":
+				dev_typed = dev_typed.left(-1)
 			if page == "NAME":
 				player_name = player_name.left(-1)
 			elif page == "ROOM":
 				typed = typed.left(-1)
+		"dev_exit":
+			_teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
+		"dev_fly":
+			fly = not fly
+		"dev_speed":
+			super_speed = not super_speed
 		"enter":
+			if page == "MOVEMENT":
+				use_hands = not use_hands
+			elif page == "DEV" and not dev:
+				dev = dev_typed.sha256_text() == DEV_HASH
+				dev_typed = ""
 			if page == "ROOM" and typed.length() == 4:
 				_press("lobby", typed)
 		"lobby":             # an empty code means public
@@ -209,6 +269,11 @@ func _press(action: String, value: Variant) -> void:
 				use_hands = value == 0
 			elif page == "MODE":
 				_press("mode", value)
+			elif page == "SETTINGS" and value == 0:
+				bots_on = not bots_on
+				_reset_round()
+			elif page == "DEV" and value == 0 and dev:
+				_teleport(DEV_AT + Vector3(0, 0.75, 0))
 		"colour":
 			_set_code(value)
 		"mode":
@@ -344,7 +409,7 @@ func _solid(shape: Shape3D, mesh: Mesh, c: Color, pos: Vector3, turn: float, sur
 	collision.shape = shape
 	body.add_child(collision)
 	_mesh(mesh, _material(c, {"grass": "grass", "rock": "rock", "brick": "brick"}.get(surface, "bark")), Vector3.ZERO, body)
-	add_child(body)
+	build_root.add_child(body)
 
 func _block(pos: Vector3, size: Vector3, c: Color, turn := 0.0, surface := "wood") -> void:
 	var shape := BoxShape3D.new()
@@ -391,10 +456,12 @@ func _build_world() -> void:
 
 	_block(Vector3(0, -0.5, 0), Vector3(ARENA * 2, 1, ARENA * 2), Color(0.2, 0.36, 0.16), 0.0, "grass")
 	for side in [-1.0, 1.0]:
-		# gaps at each side lead to the city and the tutorial
-		for end in [-1.0, 1.0]:
-			_block(Vector3(side * ARENA, 5, end * (ARENA + 2.5) / 2.0), Vector3(1, 10, ARENA - 2.5), Color(0.16, 0.24, 0.15))
 		_block(Vector3(0, 5, side * ARENA), Vector3(ARENA * 2, 10, 1), Color(0.16, 0.24, 0.15))
+		# +x has a gap for the tutorial
+		_block(Vector3(ARENA, 5, side * (ARENA + 2.5) / 2.0), Vector3(1, 10, ARENA - 2.5), Color(0.16, 0.24, 0.15))
+		# -x is taller, and open above where the stump meets the city
+		_block(Vector3(-ARENA, 7, side * (ARENA + 4.4) / 2.0), Vector3(1, 14, ARENA - 4.4), Color(0.16, 0.24, 0.15))
+	_block(Vector3(-ARENA - 0.5, (HIGH - 1.0) / 2.0, 0), Vector3(1, HIGH - 1.0, 9), Color(0.16, 0.24, 0.15))
 
 	var random := RandomNumberGenerator.new()
 	random.seed = 2026
@@ -404,7 +471,7 @@ func _build_world() -> void:
 	while placed.size() < 34 and tries < 2000:
 		tries += 1
 		var spot := Vector2(random.randf_range(-ARENA + 2, ARENA - 2), random.randf_range(-ARENA + 2, ARENA - 2))
-		if spot.length() < 8.0 or absf(spot.y) < 3.5 or placed.any(func(p): return p.distance_to(spot) < 4.5):
+		if spot.distance_to(Vector2(STUMP_AT.x, 0)) < 8.0 or spot.length() < 3.0 or absf(spot.y) < 3.5 or placed.any(func(p): return p.distance_to(spot) < 4.5):
 			continue
 		placed.append(spot)
 		var base := Vector3(spot.x, 0, spot.y)
@@ -425,6 +492,8 @@ func _build_world() -> void:
 	for i in 18:
 		var angle := i * TAU / 18.0 + random.randf_range(-0.15, 0.15)
 		var spot := Vector3(sin(angle), 0, cos(angle)) * random.randf_range(8.0, 20.0)
+		if spot.distance_to(STUMP_AT) < 7.5:
+			continue
 		if i % 2 == 0:
 			_block(spot + Vector3.UP * 0.4, Vector3(1.6, 0.8, 1.3), Color(0.45, 0.47, 0.47), angle, "rock")
 		else:
@@ -434,14 +503,19 @@ func _build_world() -> void:
 
 func _wood(pos: Vector3, size: Vector3, turn: float, material: Material) -> void:
 	_block(pos, size, Color.BLACK, turn)
-	var body := get_child(get_child_count() - 1)
+	var body := build_root.get_child(build_root.get_child_count() - 1)
+	(body.get_child(1) as MeshInstance3D).material_override = material
+
+func _wood(pos: Vector3, size: Vector3, turn: float, material: Material) -> void:
+	_block(pos, size, Color.BLACK, turn)
+	var body := build_root.get_child(build_root.get_child_count() - 1)
 	(body.get_child(1) as MeshInstance3D).material_override = material
 
 func _sign(words: String, pos: Vector3, turn: float, size := 0.0035) -> Label3D:
 	var board := Node3D.new()
 	board.position = pos
 	board.rotation.y = turn
-	add_child(board)
+	build_root.add_child(board)
 	var label := _text(words, Vector3(0, 0, 0.04), board, size)
 	var box := label.get_aabb().size
 	var lines := words.split("\n")
@@ -456,9 +530,9 @@ func _sign(words: String, pos: Vector3, turn: float, size := 0.0035) -> Label3D:
 func _build_city() -> void:
 	var centre := -ARENA - 11.0
 	_block(Vector3(centre, -0.5, 0), Vector3(22, 1, 24), Color(0.5, 0.5, 0.52), 0.0, "rock")
-	_panel(self, Vector3(centre, 0.01, 0), Vector3(22, 0.02, 4), Color(0.16, 0.16, 0.18))
+	_panel(build_root, Vector3(centre, 0.01, 0), Vector3(22, 0.02, 4), Color(0.16, 0.16, 0.18))
 	for i in 9:
-		_panel(self, Vector3(-ARENA - 2.0 - i * 2.3, 0.03, 0), Vector3(1.0, 0.01, 0.15), Color(0.95, 0.85, 0.3))
+		_panel(build_root, Vector3(-ARENA - 2.0 - i * 2.3, 0.03, 0), Vector3(1.0, 0.01, 0.15), Color(0.95, 0.85, 0.3))
 	_block(Vector3(-ARENA - 22.0, 5, 0), Vector3(1, 10, 24), Color(0.35, 0.3, 0.4), 0.0, "brick")
 	for side in [-1.0, 1.0]:
 		_block(Vector3(centre, 5, side * 12.0), Vector3(22, 10, 1), Color(0.35, 0.3, 0.4), 0.0, "brick")
@@ -469,19 +543,19 @@ func _build_city() -> void:
 			_block(Vector3(x, height / 2.0, side * 8.5), Vector3(3.8, height, 3.0), colours[i], 0.0, "brick")
 			for row in int(height / 1.5):
 				for column in 3:
-					_panel(self, Vector3(x - 1.1 + column * 1.1, 1.1 + row * 1.4, side * 6.98), Vector3(0.6, 0.7, 0.04), Color(1.0, 0.9, 0.55))
+					_panel(build_root, Vector3(x - 1.1 + column * 1.1, 1.1 + row * 1.4, side * 6.98), Vector3(0.6, 0.7, 0.04), Color(1.0, 0.9, 0.55))
 		for i in 3:
 			var post := Vector3(-ARENA - 5.0 - i * 6.0, 0, side * 2.8)
 			_trunk(post, 0.08, 2.8, Color(0.15, 0.15, 0.17))
-			_ball(0.2, _material(Color(1.0, 0.95, 0.7)), post + Vector3.UP * 2.95, self)
-	_sign("CITY\nfree cosmetics", Vector3(-ARENA + 1.2, 1.9, 3.2), PI / 2.0)
-	_build_stand()
+			_ball(0.2, _material(Color(1.0, 0.95, 0.7)), post + Vector3.UP * 2.95, build_root)
+	_sign("CITY\nfree cosmetics", Vector3(-ARENA - 1.6, 1.9, 3.2), PI / 2.0)
+	_build_stand(Vector3(-ARENA - 14.0, 0, 0), PI / 2.0)
 
-func _build_stand() -> void:
+func _build_stand(pos: Vector3, turn: float) -> void:
 	var stand := Node3D.new()
-	stand.position = Vector3(-ARENA - 14.0, 0, 0)
-	stand.rotation.y = PI / 2.0       # faces whoever walks in from the forest
-	add_child(stand)
+	stand.position = pos
+	stand.rotation.y = turn
+	build_root.add_child(stand)
 	_panel(stand, Vector3(0, 0.95, -0.2), Vector3(3.3, 1.9, 0.1), Color(0.25, 0.15, 0.3))
 	for i in 9:
 		_panel(stand, Vector3(-1.6 + i * 0.4, 2.15, 0), Vector3(0.4, 0.1, 0.8), Color(0.85, 0.2, 0.25) if i % 2 == 0 else Color(0.95, 0.95, 0.9))
@@ -493,15 +567,16 @@ func _build_stand() -> void:
 		model.position = Vector3(x, 1.12, 0) - middle
 		stand.add_child(model)
 		_button(stand, Vector3(x, 0.8, 0), ITEMS[i].replace(" ", "\n"), Color(0.2, 0.3, 0.5), "wear", ITEMS[i], 0.4)
-	code_text = _text("", Vector3(0, 1.5, -0.1), stand, 0.0032)
+	code_texts.append(_text("", Vector3(0, 1.5, -0.1), stand, 0.0032))
 	_text("COLOUR CODES", Vector3(0, 0.62, -0.1), stand, 0.0025)
 	for i in CODES.size():
 		var code: String = CODES[i][1]
 		var shade := Color(int(code[0]) / 9.0, int(code[1]) / 9.0, int(code[2]) / 9.0)
 		_button(stand, Vector3(-1.25 + i * 0.5, 0.45, 0), "%s\n%s" % CODES[i], shade.darkened(0.25), "colour", code, 0.4)
-	mirror = _critter(skin)
-	mirror.position = Vector3(2.2, 0, 0.2)
+	var mirror := _critter(skin)
+	mirror.position = Vector3(2.0, 0, 0.6)
 	stand.add_child(mirror)
+	mirrors.append(mirror)
 
 func _build_tutorial() -> void:
 	var centre := ARENA + 10.0
@@ -509,7 +584,6 @@ func _build_tutorial() -> void:
 	_block(Vector3(ARENA + 20.0, 5, 0), Vector3(1, 10, 16), Color(0.2, 0.3, 0.4), 0.0, "brick")
 	for side in [-1.0, 1.0]:
 		_block(Vector3(centre, 5, side * 8.0), Vector3(20, 10, 1), Color(0.2, 0.3, 0.4), 0.0, "brick")
-	_sign("TUTORIAL", Vector3(ARENA - 1.2, 1.9, 3.2), -PI / 2.0)
 	var lessons := [
 		"1. MOVE\nPut your paws on the ground\nand push yourself along",
 		"2. JUMP\nPush down hard and fast,\nthen lift your paws",
@@ -526,11 +600,17 @@ func _build_tutorial() -> void:
 		_block(Vector3(ARENA + 9.0 + i * 1.8, 0.2 + i * 0.3, 0), Vector3(1.0, 0.4 + i * 0.6, 1.6), Color(0.55, 0.38, 0.2))
 	_block(Vector3(ARENA + 18.0, 2.0, 0), Vector3(0.6, 4.0, 5.0), Color(0.5, 0.36, 0.24))
 
-func _build_clubhouse() -> void:
+func _build_stump() -> void:
+	var stump := Node3D.new()
+	stump.position = STUMP_AT
+	stump.rotation.y = PI / 2.0
+	add_child(stump)
+	build_root = stump
 	var shader := Shader.new()
 	shader.code = WOOD_SHADER
 	var wood := ShaderMaterial.new()
 	wood.shader = shader
+	wood.set_shader_parameter("centre", STUMP_AT)
 	var bark := Color(0.3, 0.19, 0.11)
 	# giant trunk holding the room up; its top is the floor
 	_trunk(Vector3.ZERO, STUMP + 0.4, HIGH, bark)
@@ -538,7 +618,7 @@ func _build_clubhouse() -> void:
 	disc.top_radius = STUMP + 0.3
 	disc.bottom_radius = STUMP + 0.3
 	disc.height = 0.02
-	_mesh(disc, wood, Vector3(0, HIGH + 0.005, 0), self)
+	_mesh(disc, wood, Vector3(0, HIGH + 0.005, 0), build_root)
 	# ceiling
 	var roof := CylinderShape3D.new()
 	roof.radius = STUMP + 0.5
@@ -548,13 +628,16 @@ func _build_clubhouse() -> void:
 	lid.bottom_radius = roof.radius
 	lid.height = roof.height
 	_solid(roof, lid, bark, Vector3(0, HIGH + 3.0, 0), 0.0, "wood")
-	(get_child(get_child_count() - 1).get_child(1) as MeshInstance3D).material_override = wood
+	(build_root.get_child(build_root.get_child_count() - 1).get_child(1) as MeshInstance3D).material_override = wood
 	var width := 2.0 * (STUMP + 0.4) * tan(PI / 10.0)
-	for i in range(1, 10):     # segment 0 is left open as the door
+	for i in range(1, 10):     # segment 0 opens to the forest, segment 5 to the city
+		if i == 5:
+			continue
 		var a := i * TAU / 10.0
 		var out := Vector3(sin(a), 0, cos(a))
 		_wood(out * (STUMP + 0.2) + Vector3.UP * (HIGH + 1.4), Vector3(width, 2.8, 0.4), a, wood)
-	_wood(Vector3(0, HIGH + 2.4, STUMP + 0.2), Vector3(width, 0.8, 0.4), 0.0, wood)
+	for end in [-1.0, 1.0]:
+		_wood(Vector3(0, HIGH + 2.4, end * (STUMP + 0.2)), Vector3(width, 0.8, 0.4), 0.0, wood)
 	# porch, then little platforms spiralling down to the ground
 	_block(Vector3(0, HIGH - 0.125, STUMP + 1.2), Vector3(2.0, 0.25, 1.8), bark)
 	for k in range(1, 9):
@@ -562,14 +645,41 @@ func _build_clubhouse() -> void:
 		var out := Vector3(sin(a), 0, cos(a))
 		_block(out * (STUMP + 1.1) + Vector3.UP * (HIGH - k * 0.58 - 0.125), Vector3(1.2, 0.25, 1.3), Color(0.55, 0.38, 0.2), a)
 	preview = _critter(skin)
-	preview.position = Vector3(sin(TAU * 0.2) * 3.0, HIGH, cos(TAU * 0.2) * 3.0)
-	preview.rotation.y = TAU * 0.2 + PI
-	add_child(preview)
+	preview.position = Vector3(2.4, HIGH, -2.2)
+	preview.rotation.y = atan2(-2.4, 2.2)
+	build_root.add_child(preview)
 	_build_computer()
-	_sign("CITY", Vector3(-7.0, 1.4, 1.8), PI / 2.0)
-	_sign("TUTORIAL", Vector3(7.0, 1.4, 1.8), -PI / 2.0)
+	_build_stand(Vector3(-3.45, HIGH, 0), PI / 2.0)
+	_text("CITY", Vector3(0, HIGH + 2.4, -(STUMP - 0.05)), build_root, 0.006)
+	_text("FOREST", Vector3(0, HIGH + 2.4, STUMP - 0.05), build_root, 0.006).rotation.y = PI
+
+	# the city sits level with the stump floor, straight out of its back door
+	var city := Node3D.new()
+	city.position.y = HIGH
+	add_child(city)
+	build_root = city
 	_build_city()
+	build_root = self
+	_sign("TUTORIAL", Vector3(ARENA - 1.2, 1.9, 3.2), -PI / 2.0)
 	_build_tutorial()
+
+func _build_dev_room() -> void:
+	var room := Node3D.new()
+	room.position = DEV_AT
+	add_child(room)
+	build_root = room
+	var wall := Color(0.2, 0.12, 0.32)
+	_block(Vector3(0, -0.5, 0), Vector3(14, 1, 14), Color(0.3, 0.3, 0.36), 0.0, "rock")
+	_block(Vector3(0, 6.5, 0), Vector3(14, 1, 14), wall, 0.0, "brick")
+	for side in [-1.0, 1.0]:
+		_block(Vector3(side * 7.0, 3, 0), Vector3(1, 6, 14), wall, 0.0, "brick")
+		_block(Vector3(0, 3, side * 7.0), Vector3(14, 6, 1), wall, 0.0, "brick")
+	_text("DEV ROOM\n@AcidCat44\n\nFLY: hold the right trigger", Vector3(0, 2.0, -4.0), room, 0.006)
+	var actions := [["BACK TO\nSTUMP", "dev_exit", Color(0.6, 0.15, 0.15)], ["FLY\nON / OFF", "dev_fly", Color(0.15, 0.4, 0.6)],
+		["SPEED\nON / OFF", "dev_speed", Color(0.2, 0.5, 0.2)]]
+	for i in actions.size():
+		_button(room, Vector3(-0.7 + i * 0.7, 0.7, -1.2), actions[i][0], actions[i][2], actions[i][1], null, 0.5)
+	build_root = self
 
 func _screen_label(pos: Vector3, parent: Node, size: float) -> Label3D:
 	var label := _text("", pos, parent, size)
@@ -580,8 +690,9 @@ func _screen_label(pos: Vector3, parent: Node, size: float) -> Label3D:
 
 func _build_computer() -> void:
 	var pc := Node3D.new()
-	pc.position = Vector3(0, HIGH, -(STUMP - 0.15))      # straight ahead when you spawn
-	add_child(pc)
+	pc.position = Vector3(STUMP - 0.15, HIGH, 0)          # straight ahead when you spawn
+	pc.rotation.y = -PI / 2.0
+	build_root.add_child(pc)
 	var beige := Color(0.66, 0.62, 0.5)
 	var shade := Color(0.45, 0.42, 0.34)
 	var dark := Color(0.09, 0.09, 0.08)
@@ -645,7 +756,7 @@ func _check_buttons() -> void:
 
 func _build_player() -> void:
 	player = CharacterBody3D.new()
-	player.position = Vector3(0, HIGH + 0.75, 0)
+	player.position = STUMP_AT + Vector3(0, HIGH + 0.75, 0)
 	player.collision_layer = 2
 	player.collision_mask = 1
 	player.floor_snap_length = 0.0      # never glue the body to the ground
@@ -686,6 +797,19 @@ func _physics_process(delta: float) -> void:
 	_check_buttons()
 	_move_bots(delta)
 	_check_tags(delta)
+	var game_on: bool = in_round and MODES[mode] != "CASUAL"
+	if game_on != music.playing:
+		if game_on:
+			music.play()
+		else:
+			music.stop()
+
+func _teleport(to: Vector3) -> void:
+	var offset := camera.global_position - player.global_position
+	player.global_position = to - Vector3(offset.x, 0, offset.z)
+	player.velocity = Vector3.ZERO
+	planted = [null, null]
+	recent.clear()
 
 func _turn(angle: float) -> void:
 	var turn := Basis(Vector3.UP, angle)
@@ -708,17 +832,35 @@ func _turning(delta: float) -> void:
 		_turn(-x * 2.2 * delta)
 
 # where your real hand is, when the headset is tracking it without a controller
-func _tracked_hand(i: int) -> Dictionary:
-	if not use_hands:
-		return {}
+# Where a paw should be. Empty means "no paw": never guess, a wrong guess flings you.
+func _hand_input(i: int) -> Dictionary:
+	var controller := controllers[i]
 	var tracker := XRServer.get_tracker(HAND_TRACKERS[i]) as XRHandTracker
-	if tracker == null or not tracker.has_tracking_data:
+	var bare := false
+	if tracker != null and tracker.has_tracking_data:
+		var source := tracker.hand_tracking_source
+		if source == XRHandTracker.HAND_TRACKING_SOURCE_CONTROLLER:
+			hand_mode[i] = false
+		else:
+			bare = source == XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED or not controller.get_has_tracking_data()
+	if bare:
+		hand_mode[i] = true
+		return _bare_hand(i, tracker) if use_hands else {}
+	if hand_mode[i]:
+		# the hand left the headset's view; wait for it, or for a controller button
+		if controller.get_float("trigger") < 0.5 and controller.get_float("grip") < 0.5:
+			return {}
+		hand_mode[i] = false
+	if not controller.get_has_tracking_data():
 		return {}
-	var source := tracker.hand_tracking_source
-	if source == XRHandTracker.HAND_TRACKING_SOURCE_CONTROLLER:
-		return {}
-	if source != XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED and controllers[i].get_has_tracking_data():
-		return {}
+	return {"pos": controller.global_position, "basis": controller.global_basis,
+		"trigger": controller.get_float("trigger"), "grip": controller.get_float("grip")}
+
+func _bare_hand(i: int, tracker: XRHandTracker) -> Dictionary:
+	var needed := XRHandTracker.HAND_JOINT_FLAG_POSITION_VALID | XRHandTracker.HAND_JOINT_FLAG_POSITION_TRACKED
+	for id in [XRHandTracker.HAND_JOINT_PALM, XRHandTracker.HAND_JOINT_WRIST]:
+		if (int(tracker.get_hand_joint_flags(id)) & needed) != needed:
+			return {}
 	var joint := func(id: int) -> Vector3:
 		return origin.global_transform * tracker.get_hand_joint_transform(id).origin
 	var palm: Vector3 = joint.call(XRHandTracker.HAND_JOINT_PALM)
@@ -751,25 +893,40 @@ func _move_player(delta: float) -> void:
 	var push := Vector3.ZERO
 	var touching := 0
 	for i in 2:
-		var real := _tracked_hand(i) if test_hands.is_empty() else {}
-		var tracked := controllers[i].get_has_tracking_data() or not test_hands.is_empty() or not real.is_empty()
-		hands[i].visible = tracked
-		if not tracked:
-			planted[i] = null
-			continue
-		var offset: Vector3
+		var input := {}
+		var offset := Vector3.ZERO
 		var reach_scale := ARM_LENGTH
 		if not test_hands.is_empty():
 			offset = test_hands[i]
 			reach_scale = 1.0
-		elif not real.is_empty():
-			offset = real.pos - head
-			hands[i].global_basis = real.basis
-			_curl(hands[i], real.trigger, real.grip)
 		else:
-			offset = controllers[i].global_position - head
-			hands[i].global_basis = controllers[i].global_basis
-			_curl(hands[i], controllers[i].get_float("trigger"), controllers[i].get_float("grip"))
+			input = _hand_input(i)
+			if not input.is_empty():
+				offset = input.pos - head
+		var usable := not test_hands.is_empty() or (not input.is_empty() and offset.length() < 1.3)
+		if usable and test_hands.is_empty():
+			# a hand can't really jump this far in one frame: wait for tracking to settle
+			var here := origin.global_basis.inverse() * offset
+			if last_rel[i] != null and here.distance_to(last_rel[i]) > 0.35:
+				settle[i] = 8
+			last_rel[i] = here
+			if settle[i] > 0:
+				settle[i] -= 1
+				usable = false
+		if not usable:
+			if planted[i] != null:       # lost mid-push: don't keep that speed
+				player.velocity *= 0.3
+				recent.clear()
+			if input.is_empty():
+				last_rel[i] = null
+				settle[i] = 8
+			planted[i] = null
+			hands[i].visible = false
+			continue
+		hands[i].visible = true
+		if not input.is_empty():
+			hands[i].global_basis = input.basis
+			_curl(hands[i], input.trigger, input.grip)
 		var target := head + offset * reach_scale
 		# pulling away from the surface lets go straight away
 		if planted[i] != null:
@@ -793,7 +950,7 @@ func _move_player(delta: float) -> void:
 		hands[i].global_position = planted[i]
 
 	if touching > 0:
-		var wanted := (push / touching / delta).limit_length(MAX_SPEED)
+		var wanted := (push / touching / delta).limit_length(MAX_SPEED * (1.8 if super_speed else 1.0))
 		player.velocity = wanted
 		player.move_and_slide()
 		recent.append(wanted)
@@ -807,15 +964,18 @@ func _move_player(delta: float) -> void:
 				total += v
 			var launch := total / recent.size()
 			if launch.length() > 1.0:
-				player.velocity = (launch * LAUNCH).limit_length(MAX_SPEED)
+				player.velocity = (launch * LAUNCH * (1.3 if super_speed else 1.0)).limit_length(MAX_SPEED * (1.8 if super_speed else 1.0))
 			recent.clear()
-		player.velocity.y -= GRAVITY * delta
+		if fly and controllers[1].get_float("trigger") > 0.5:
+			player.velocity = -camera.global_basis.z * 8.0
+		else:
+			player.velocity.y -= GRAVITY * delta
 		if player.is_on_floor():
 			player.velocity.x = move_toward(player.velocity.x, 0, 6 * delta)
 			player.velocity.z = move_toward(player.velocity.z, 0, 6 * delta)
 		player.move_and_slide()
 	if player.global_position.y < -10:
-		player.global_position = Vector3(0, HIGH + 1.0, 0)
+		player.global_position = STUMP_AT + Vector3(0, HIGH + 1.0, 0)
 		player.velocity = Vector3.ZERO
 
 # ---------- bots and game modes ----------
@@ -939,12 +1099,14 @@ func _critter(material: Material) -> Node3D:
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	return root
 
+func _active() -> int:
+	return bot_count if bots_on else 0
+
 func _build_bots() -> void:
-	var names := ["MITTENS", "MOSS", "BEAN", "BISCUIT"]
-	for i in names.size():
+	for i in BOT_NAMES.size():
 		var material := _textured(StandardMaterial3D.new(), "fur", 2.5, false)
 		var bot := _critter(material)
-		bot.get_node("Tag").text = names[i]
+		bot.get_node("Tag").text = BOT_NAMES[i]
 		add_child(bot)
 		bots.append(bot)
 		bot_skins.append(material)
@@ -957,8 +1119,9 @@ func _reset_round() -> void:
 	cooldown = 0.0
 	result_time = 0.0
 	for i in bots.size():
-		var a := PI + (i - 1.5) * 0.5
+		var a := PI + (i - 4) * 0.3
 		bots[i].position = Vector3(sin(a), 0, cos(a)) * 11.0
+		bots[i].visible = i < _active()
 		bot_it[i] = false
 	if not bots.is_empty():
 		_paint()
@@ -970,10 +1133,10 @@ func _start_round() -> void:
 	result_time = 0.0
 	player_it = false
 	bot_it.fill(false)
-	if MODES[mode] != "CASUAL":
+	if MODES[mode] != "CASUAL" and _active() > 0:
 		# anyone can start as it, including you
-		var first := randi_range(0, bots.size())
-		if first == bots.size():
+		var first := randi_range(0, _active())
+		if first == _active():
 			player_it = true
 		else:
 			bot_it[first] = true
@@ -985,12 +1148,12 @@ func _paint() -> void:
 		bot_skins[i].albedo_color = INFECTED if bot_it[i] else COLOURS[(i + 2) % COLOURS.size()]
 
 func _outside(pos: Vector3) -> bool:
-	return Vector2(pos.x, pos.z).length() > SAFE and absf(pos.x) < ARENA
+	return Vector2(pos.x - STUMP_AT.x, pos.z).length() > SAFE and absf(pos.x) < ARENA and pos.y < 20.0
 
 func _move_bots(delta: float) -> void:
 	wander += delta
 	var me := camera.global_position
-	for i in bots.size():
+	for i in _active():
 		var bot := bots[i]
 		var dir := Vector3.ZERO
 		var playing: bool = in_round and MODES[mode] != "CASUAL" and result_time <= 0.0
@@ -1002,14 +1165,14 @@ func _move_bots(delta: float) -> void:
 			if not player_it and _outside(me):
 				best = bot.position.distance_to(me)
 				dir = me - bot.position
-			for j in bots.size():
+			for j in _active():
 				if not bot_it[j] and bot.position.distance_to(bots[j].position) < best:
 					best = bot.position.distance_to(bots[j].position)
 					dir = bots[j].position - bot.position
 		elif playing:
-			for j in bots.size() + 1:
-				var chaser_is_it: bool = player_it if j == bots.size() else bot_it[j]
-				var chaser: Vector3 = me if j == bots.size() else bots[j].position
+			for j in _active() + 1:
+				var chaser_is_it: bool = player_it if j == _active() else bot_it[j]
+				var chaser: Vector3 = me if j == _active() else bots[j].position
 				var gap := bot.position - chaser
 				gap.y = 0
 				if chaser_is_it and gap.length() < 8.0:
@@ -1025,8 +1188,10 @@ func _move_bots(delta: float) -> void:
 			var room: float = trunk[1] + 0.4
 			if from.length() < room:
 				pos = trunk[0] + from.normalized() * room
-		if Vector2(pos.x, pos.z).length() < SAFE + 0.8:
-			pos = pos.normalized() * (SAFE + 0.8)
+		var from_stump := pos - STUMP_AT
+		if from_stump.length() < SAFE + 0.8:
+			pos = STUMP_AT + from_stump.normalized() * (SAFE + 0.8)
+			pos.x = maxf(pos.x, -ARENA + 1.5)
 		bot.position = pos
 		bot.rotation.y = atan2(dir.x, dir.z)
 
@@ -1037,7 +1202,7 @@ func _tagged() -> void:
 	_paint()
 
 func _survivors() -> int:
-	return bot_it.count(false) + (0 if player_it else 1)
+	return bot_it.slice(0, _active()).count(false) + (0 if player_it else 1)
 
 func _end_round(words: String) -> void:
 	result = words
@@ -1048,7 +1213,10 @@ func _check_tags(delta: float) -> void:
 	if not in_round:
 		hud.text = ""
 		if _outside(me):
-			_start_round()
+			if MODES[mode] != "CASUAL" and _active() == 0:
+				hud.text = "No players yet: turn on bots\nat the computer, under SETTINGS"
+			else:
+				_start_round()
 		return
 	if MODES[mode] == "CASUAL":
 		hud.text = "CASUAL: no tagging, just explore"
@@ -1073,7 +1241,7 @@ func _check_tags(delta: float) -> void:
 		if time_left <= 0.0:
 			_end_round("SURVIVORS WIN!")
 			return
-	for i in bots.size():
+	for i in _active():
 		var near := bots[i].position + Vector3.UP * 0.5
 		# your hands can tag them
 		if player_it and not bot_it[i]:
@@ -1089,7 +1257,7 @@ func _check_tags(delta: float) -> void:
 				bot_it[i] = infection
 				_finish_tag(infection)
 				return
-			for j in bots.size():
+			for j in _active():
 				if not bot_it[j] and bots[i].position.distance_to(bots[j].position) < 0.7:
 					bot_it[j] = true
 					bot_it[i] = infection
