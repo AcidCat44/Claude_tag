@@ -89,4 +89,40 @@ func run() -> void:
 		game._check_buttons()
 		pressed += 1 if b.down[0] else 0
 	expect(pressed == game.buttons.size(), "all %d keys can be touched" % game.buttons.size())
+	game.player.position = Vector3(0, game.HIGH + 0.75, 0)
+	game._press("page", "COLOUR")
+	game._press("option", 0)
+	for digit in "149":
+		game._press("letter", digit)
+	expect(game._code() == "149", "typing 149 sets the colour code")
+	game.worn = []
+	game._press("wear", "TOP HAT")
+	game._press("wear", "CROWN")
+	game._press("wear", "GLASSES")
+	expect(game.worn == ["CROWN", "GLASSES"] and game.mirror.get_node("Gear").get_child_count() == 2, "one hat at a time, and it shows on the cat")
+
+	await ticks(30)
+	var head: Vector3 = game.camera.global_position
+	game._turn(PI / 4.0)
+	expect(head.distance_to(game.camera.global_position) < 0.01, "turning keeps your head in place")
+
+	for spot in [-34.0, 30.0]:
+		game.player.position = Vector3(spot, 1.5, 0)
+		game.player.velocity = Vector3.ZERO
+		await ticks(90)
+		expect(game.player.position.y > 0.5 and game.player.position.y < 1.2, "solid ground at x=%d" % spot)
+
+	# a pretend tracked hand
+	var tracker := XRHandTracker.new()
+	tracker.name = &"/user/hand_tracker/left"
+	tracker.has_tracking_data = true
+	tracker.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
+	tracker.set_hand_joint_transform(XRHandTracker.HAND_JOINT_PALM, Transform3D(Basis(), Vector3(-0.3, 0.2, -0.3)))
+	XRServer.add_tracker(tracker)
+	game.use_hands = true
+	await ticks(2)
+	expect(game.hands[0].visible, "hand tracking moves your paw")
+	game.use_hands = false
+	await ticks(2)
+	expect(not game.hands[0].visible, "hand tracking can be turned off")
 	quit(1 if failed else 0)

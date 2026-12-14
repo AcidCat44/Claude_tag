@@ -20,6 +20,12 @@ func run() -> void:
 		"cat": [game.preview.position * 0.55 + Vector3(0, h * 0.45 + 0.9, 0), game.preview.position + Vector3(0, 0.55, 0)],
 	}
 	game._press("page", "MODE")
+	views["city"] = [Vector3(-game.ARENA - 9.0, 1.7, 0), Vector3(-game.ARENA - 14.0, 1.0, 0)]
+	views["tutorial"] = [Vector3(game.ARENA - 1.0, 2.6, 0), Vector3(game.ARENA + 10.0, 0.8, 0)]
+	game._press("wear", "TOP HAT")
+	game._press("wear", "BOW TIE")
+	game._press("wear", "GLASSES")
+	game._press("colour", "852")
 	for title in views:
 		camera.position = views[title][0]
 		camera.look_at(views[title][1])

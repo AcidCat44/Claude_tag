@@ -37,8 +37,12 @@ const COLOURS: Array[Color] = [Color(0.85, 0.47, 0.34), Color(0.9, 0.15, 0.15), 
 	Color(0.2, 0.75, 0.3), Color(0.15, 0.45, 0.9), Color(0.6, 0.3, 0.85), Color(0.95, 0.95, 0.95), Color(0.12, 0.12, 0.12)]
 const MODES := ["TAG", "INFECTION", "CASUAL"]
 const ROUND_TIME := 90.0    # infection: last this long and the survivors win
-const PAGES := ["ROOM", "NAME", "COLOUR", "MODE"]
-const COLOUR_NAMES := ["CLAY", "RED", "YELLOW", "GREEN", "BLUE", "PURPLE", "WHITE", "BLACK"]
+const PAGES := ["ROOM", "NAME", "COLOUR", "MODE", "TURN", "MOVEMENT"]
+const TURNS := ["SNAP", "SMOOTH", "OFF"]
+const ITEMS := ["TOP HAT", "PARTY HAT", "CROWN", "GLASSES", "BOW TIE", "HEADPHONES"]
+const HATS := ["TOP HAT", "PARTY HAT", "CROWN"]
+const CODES := [["ORANGE", "852"], ["BLACK", "111"], ["WHITE", "999"], ["PINK", "967"], ["BLUE", "148"], ["GREEN", "274"]]
+const HAND_TRACKERS: Array[StringName] = [&"/user/hand_tracker/left", &"/user/hand_tracker/right"]
 
 var player: CharacterBody3D
 var chest: MeshInstance3D
@@ -69,7 +73,16 @@ var wander := 0.0
 var trunks: Array = []          # [position, radius], so bots walk round trees
 
 var player_name := "PLAYER"
-var colour := 0
+var rgb := [8, 5, 3]        # each 0-9, like a colour code
+var channel := 0
+var turn_mode := 0
+var use_hands := true
+var worn: Array = []
+var stick_used := false
+var origin: XROrigin3D
+var mirror: Node3D
+var code_text: Label3D
+var textures := {}
 var private_lobby := false
 var room_code := ""
 var buttons: Array = []
@@ -87,7 +100,7 @@ func _ready() -> void:
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 		Engine.physics_ticks_per_second = 72
 	_load_settings()
-	skin = StandardMaterial3D.new()
+	skin = _textured(StandardMaterial3D.new(), "fur", 2.5, false)
 	_make_sounds()
 	_build_world()
 	_build_clubhouse()
@@ -101,11 +114,25 @@ func _load_settings() -> void:
 	var file := ConfigFile.new()
 	if file.load("user://settings.cfg") == OK:
 		player_name = str(file.get_value("player", "name", player_name))
-		colour = clampi(int(file.get_value("player", "colour", 0)), 0, COLOURS.size() - 1)
+		_set_code(str(file.get_value("player", "code", _code())))
 		mode = clampi(int(file.get_value("player", "mode", 0)), 0, MODES.size() - 1)
+		turn_mode = clampi(int(file.get_value("player", "turn", 0)), 0, TURNS.size() - 1)
+		use_hands = bool(file.get_value("player", "hands", true))
+		worn = Array(file.get_value("player", "worn", []))
+
+func _code() -> String:
+	return "%d%d%d" % rgb
+
+func _set_code(code: String) -> void:
+	if code.length() == 3 and code.is_valid_int():
+		for i in 3:
+			rgb[i] = int(code[i])
+
+func _my_colour() -> Color:
+	return Color(rgb[0] / 9.0, rgb[1] / 9.0, rgb[2] / 9.0)
 
 func _apply_settings() -> void:
-	skin.albedo_color = COLOURS[colour]
+	skin.albedo_color = INFECTED if player_it else _my_colour()
 	var menu := ""
 	for title in PAGES:
 		menu += ("> " if title == page else "  ") + title + "\n"
@@ -117,14 +144,24 @@ func _apply_settings() -> void:
 		"NAME":
 			screen_text.text = "NAME: %s_\n\nTYPE YOUR NAME\nDEL = ERASE" % player_name
 		"COLOUR":
-			screen_text.text = "COLOUR: %s\n\nOPTION 1 = PREVIOUS\nOPTION 2 = NEXT" % COLOUR_NAMES[colour]
+			screen_text.text = "RED %d   GREEN %d   BLUE %d\n\nOPTION 1 / 2 / 3 PICKS\nRED / GREEN / BLUE\nTHEN PRESS 0 TO 9\n\nCHANGING: %s" % [rgb[0], rgb[1], rgb[2], ["RED", "GREEN", "BLUE"][channel]]
 		"MODE":
 			screen_text.text = "MODE: %s\n\nOPTION 1 = TAG\nOPTION 2 = INFECTION\nOPTION 3 = CASUAL\n\nWALK OUTSIDE TO START" % MODES[mode]
-	preview.get_node("Tag").text = player_name
+		"TURN":
+			screen_text.text = "TURNING: %s\n\nRIGHT THUMBSTICK\nOPTION 1 = SNAP\nOPTION 2 = SMOOTH\nOPTION 3 = OFF" % TURNS[turn_mode]
+		"MOVEMENT":
+			screen_text.text = "HAND TRACKING: %s\n\nOPTION 1 = ON\nOPTION 2 = OFF\n\nPUT CONTROLLERS DOWN\nTO USE YOUR HANDS" % ("ON" if use_hands else "OFF")
+	code_text.text = "YOUR CODE: %s" % _code()
+	for cat in [preview, mirror]:
+		cat.get_node("Tag").text = player_name
+		_dress(cat)
 	var file := ConfigFile.new()
 	file.set_value("player", "name", player_name)
-	file.set_value("player", "colour", colour)
+	file.set_value("player", "code", _code())
 	file.set_value("player", "mode", mode)
+	file.set_value("player", "turn", turn_mode)
+	file.set_value("player", "hands", use_hands)
+	file.set_value("player", "worn", worn)
 	file.save("user://settings.cfg")
 
 func _press(action: String, value: Variant) -> void:
@@ -133,8 +170,19 @@ func _press(action: String, value: Variant) -> void:
 			page = value
 		"arrow":
 			page = PAGES[posmod(PAGES.find(page) + value, PAGES.size())]
+		"wear":
+			if value in worn:
+				worn.erase(value)
+			else:
+				if value in HATS:
+					for hat in HATS:
+						worn.erase(hat)
+				worn.append(value)
 		"letter":
-			if page == "NAME" and player_name.length() < 12:
+			if page == "COLOUR" and value.is_valid_int():
+				rgb[channel] = int(value)
+				channel = (channel + 1) % 3
+			elif page == "NAME" and player_name.length() < 12:
 				player_name += value
 			elif page == "ROOM" and typed.length() < 4:
 				typed += value
@@ -153,14 +201,16 @@ func _press(action: String, value: Variant) -> void:
 		"option":
 			if page == "ROOM" and value == 0:
 				_press("lobby", "")
-			elif page == "COLOUR" and value < 2:
-				_press("colour", posmod(colour + (1 if value == 1 else -1), COLOURS.size()))
+			elif page == "COLOUR":
+				channel = value
+			elif page == "TURN":
+				turn_mode = value
+			elif page == "MOVEMENT" and value < 2:
+				use_hands = value == 0
 			elif page == "MODE":
 				_press("mode", value)
 		"colour":
-			colour = value
-			if in_round:
-				_paint()
+			_set_code(value)
 		"mode":
 			mode = value
 			_reset_round()
@@ -174,6 +224,7 @@ func _make_sounds() -> void:
 		"wood": _noise(0.09, 0.3, 180.0),
 		"click": _noise(0.04, 0.8, 900.0),
 		"tag": _noise(0.35, 0.05, 440.0),
+		"rock": _noise(0.07, 0.6, 320.0),
 	}
 
 # a short decaying burst of filtered noise, plus an optional tone
@@ -210,15 +261,63 @@ func _buzz(hand: int, strength: float, seconds: float) -> void:
 
 # ---------- world ----------
 
-func _material(c: Color) -> StandardMaterial3D:
-	if not materials.has(c):
+# greyscale patterns made in code; the material colour tints them
+func _texture(kind: String) -> ImageTexture:
+	if textures.has(kind):
+		return textures[kind]
+	var size := 128
+	var image := Image.create(size, size, false, Image.FORMAT_RGB8)
+	var random := RandomNumberGenerator.new()
+	random.seed = kind.hash()
+	if kind == "rock":
+		var noise := FastNoiseLite.new()
+		noise.frequency = 0.06
+		var source := noise.get_seamless_image(size, size)
+		for x in size:
+			for y in size:
+				var v := 0.6 + source.get_pixel(x, y).r * 0.55
+				image.set_pixel(x, y, Color(v, v, v))
+	else:
+		# [number of strokes, length, width, darkest]
+		var style: Array = {"fur": [2600, 7, 1, 0.62], "bark": [500, 34, 2, 0.5], "grass": [2400, 6, 1, 0.55],
+			"leaves": [700, 5, 4, 0.5], "brick": [0, 0, 0, 0.6]}[kind]
+		image.fill(Color(0.85, 0.85, 0.85))
+		for n in int(style[0]):
+			var x := random.randi_range(0, size - 1)
+			var y := random.randi_range(0, size - 1)
+			var v := random.randf_range(style[3], 1.0)
+			for dy in int(style[1]):
+				for dx in int(style[2]):
+					image.set_pixel((x + dx) % size, (y + dy) % size, Color(v, v, v))
+		if kind == "brick":
+			for x in size:
+				for y in size:
+					var shifted := (x + (16 if (y / 16) % 2 == 1 else 0)) % 32
+					var v := 0.55 if y % 16 < 2 or shifted < 2 else random.randf_range(0.85, 1.0)
+					image.set_pixel(x, y, Color(v, v, v))
+	image.generate_mipmaps()
+	textures[kind] = ImageTexture.create_from_image(image)
+	return textures[kind]
+
+func _textured(m: StandardMaterial3D, kind: String, scale: float, in_world: bool) -> StandardMaterial3D:
+	m.albedo_texture = _texture(kind)
+	m.uv1_triplanar = true
+	m.uv1_world_triplanar = in_world
+	m.uv1_scale = Vector3.ONE * scale
+	return m
+
+func _material(c: Color, kind := "", scale := 0.6, in_world := true) -> StandardMaterial3D:
+	var key := [c, kind]
+	if not materials.has(key):
 		var m := StandardMaterial3D.new()
 		m.albedo_color = c
 		m.roughness = 1.0
 		if c == SCREEN:
 			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		materials[c] = m
-	return materials[c]
+		if kind != "":
+			_textured(m, kind, scale, in_world)
+		materials[key] = m
+	return materials[key]
 
 func _mesh(mesh: Mesh, material: Material, pos: Vector3, parent: Node) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
@@ -244,7 +343,7 @@ func _solid(shape: Shape3D, mesh: Mesh, c: Color, pos: Vector3, turn: float, sur
 	var collision := CollisionShape3D.new()
 	collision.shape = shape
 	body.add_child(collision)
-	_mesh(mesh, _material(c), Vector3.ZERO, body)
+	_mesh(mesh, _material(c, {"grass": "grass", "rock": "rock", "brick": "brick"}.get(surface, "bark")), Vector3.ZERO, body)
 	add_child(body)
 
 func _block(pos: Vector3, size: Vector3, c: Color, turn := 0.0, surface := "wood") -> void:
@@ -292,7 +391,9 @@ func _build_world() -> void:
 
 	_block(Vector3(0, -0.5, 0), Vector3(ARENA * 2, 1, ARENA * 2), Color(0.2, 0.36, 0.16), 0.0, "grass")
 	for side in [-1.0, 1.0]:
-		_block(Vector3(side * ARENA, 5, 0), Vector3(1, 10, ARENA * 2), Color(0.16, 0.24, 0.15))
+		# gaps at each side lead to the city and the tutorial
+		for end in [-1.0, 1.0]:
+			_block(Vector3(side * ARENA, 5, end * (ARENA + 2.5) / 2.0), Vector3(1, 10, ARENA - 2.5), Color(0.16, 0.24, 0.15))
 		_block(Vector3(0, 5, side * ARENA), Vector3(ARENA * 2, 10, 1), Color(0.16, 0.24, 0.15))
 
 	var random := RandomNumberGenerator.new()
@@ -303,7 +404,7 @@ func _build_world() -> void:
 	while placed.size() < 34 and tries < 2000:
 		tries += 1
 		var spot := Vector2(random.randf_range(-ARENA + 2, ARENA - 2), random.randf_range(-ARENA + 2, ARENA - 2))
-		if spot.length() < 8.0 or placed.any(func(p): return p.distance_to(spot) < 4.5):
+		if spot.length() < 8.0 or absf(spot.y) < 3.5 or placed.any(func(p): return p.distance_to(spot) < 4.5):
 			continue
 		placed.append(spot)
 		var base := Vector3(spot.x, 0, spot.y)
@@ -314,7 +415,7 @@ func _build_world() -> void:
 		# leaves, high enough to climb under
 		for k in 3:
 			var offset := Vector3(random.randf_range(-1, 1), height + k * 0.6, random.randf_range(-1, 1))
-			_ball(random.randf_range(1.2, 2.0), _material(Color(0.12, 0.3 + k * 0.06, 0.12)), base + offset, self)
+			_ball(random.randf_range(1.2, 2.0), _material(Color(0.14, 0.36 + k * 0.06, 0.14), "leaves", 0.7), base + offset, self)
 		if placed.size() % 2 == 0:
 			var turn := random.randf_range(0, TAU)
 			var out := Vector3(sin(turn), 0, cos(turn))
@@ -325,7 +426,7 @@ func _build_world() -> void:
 		var angle := i * TAU / 18.0 + random.randf_range(-0.15, 0.15)
 		var spot := Vector3(sin(angle), 0, cos(angle)) * random.randf_range(8.0, 20.0)
 		if i % 2 == 0:
-			_block(spot + Vector3.UP * 0.4, Vector3(1.6, 0.8, 1.3), Color(0.4, 0.42, 0.42), angle, "wood")
+			_block(spot + Vector3.UP * 0.4, Vector3(1.6, 0.8, 1.3), Color(0.45, 0.47, 0.47), angle, "rock")
 		else:
 			_block(spot + Vector3.UP * 0.25, Vector3(3.0, 0.5, 0.5), bark, angle)
 
@@ -335,6 +436,95 @@ func _wood(pos: Vector3, size: Vector3, turn: float, material: Material) -> void
 	_block(pos, size, Color.BLACK, turn)
 	var body := get_child(get_child_count() - 1)
 	(body.get_child(1) as MeshInstance3D).material_override = material
+
+func _sign(words: String, pos: Vector3, turn: float, size := 0.0035) -> Label3D:
+	var board := Node3D.new()
+	board.position = pos
+	board.rotation.y = turn
+	add_child(board)
+	var label := _text(words, Vector3(0, 0, 0.04), board, size)
+	var box := label.get_aabb().size
+	var lines := words.split("\n")
+	var longest := 0
+	for line in lines:
+		longest = maxi(longest, line.length())
+	box = Vector3(longest * 19.0 * size + 0.2, lines.size() * 40.0 * size + 0.15, 0.05)
+	_panel(board, Vector3.ZERO, box, Color(0.16, 0.11, 0.07))
+	_panel(board, Vector3(0, -pos.y / 2.0, -0.05), Vector3(0.1, pos.y, 0.08), Color(0.3, 0.2, 0.12))
+	return label
+
+func _build_city() -> void:
+	var centre := -ARENA - 11.0
+	_block(Vector3(centre, -0.5, 0), Vector3(22, 1, 24), Color(0.5, 0.5, 0.52), 0.0, "rock")
+	_panel(self, Vector3(centre, 0.01, 0), Vector3(22, 0.02, 4), Color(0.16, 0.16, 0.18))
+	for i in 9:
+		_panel(self, Vector3(-ARENA - 2.0 - i * 2.3, 0.03, 0), Vector3(1.0, 0.01, 0.15), Color(0.95, 0.85, 0.3))
+	_block(Vector3(-ARENA - 22.0, 5, 0), Vector3(1, 10, 24), Color(0.35, 0.3, 0.4), 0.0, "brick")
+	for side in [-1.0, 1.0]:
+		_block(Vector3(centre, 5, side * 12.0), Vector3(22, 10, 1), Color(0.35, 0.3, 0.4), 0.0, "brick")
+		var colours := [Color(0.7, 0.3, 0.25), Color(0.3, 0.45, 0.65), Color(0.75, 0.62, 0.35), Color(0.4, 0.55, 0.4)]
+		for i in 4:
+			var x := -ARENA - 3.5 - i * 4.8
+			var height := 3.5 + ((i * 3 + int(side > 0) * 2) % 5)
+			_block(Vector3(x, height / 2.0, side * 8.5), Vector3(3.8, height, 3.0), colours[i], 0.0, "brick")
+			for row in int(height / 1.5):
+				for column in 3:
+					_panel(self, Vector3(x - 1.1 + column * 1.1, 1.1 + row * 1.4, side * 6.98), Vector3(0.6, 0.7, 0.04), Color(1.0, 0.9, 0.55))
+		for i in 3:
+			var post := Vector3(-ARENA - 5.0 - i * 6.0, 0, side * 2.8)
+			_trunk(post, 0.08, 2.8, Color(0.15, 0.15, 0.17))
+			_ball(0.2, _material(Color(1.0, 0.95, 0.7)), post + Vector3.UP * 2.95, self)
+	_sign("CITY\nfree cosmetics", Vector3(-ARENA + 1.2, 1.9, 3.2), PI / 2.0)
+	_build_stand()
+
+func _build_stand() -> void:
+	var stand := Node3D.new()
+	stand.position = Vector3(-ARENA - 14.0, 0, 0)
+	stand.rotation.y = PI / 2.0       # faces whoever walks in from the forest
+	add_child(stand)
+	_panel(stand, Vector3(0, 0.95, -0.2), Vector3(3.3, 1.9, 0.1), Color(0.25, 0.15, 0.3))
+	for i in 9:
+		_panel(stand, Vector3(-1.6 + i * 0.4, 2.15, 0), Vector3(0.4, 0.1, 0.8), Color(0.85, 0.2, 0.25) if i % 2 == 0 else Color(0.95, 0.95, 0.9))
+	_text("FREE COSMETICS\ntouch to wear or take off", Vector3(0, 1.82, -0.1), stand, 0.0032)
+	for i in ITEMS.size():
+		var x := -1.25 + i * 0.5
+		var model := _item(ITEMS[i])
+		var middle: Vector3 = model.get_meta("middle")
+		model.position = Vector3(x, 1.12, 0) - middle
+		stand.add_child(model)
+		_button(stand, Vector3(x, 0.8, 0), ITEMS[i].replace(" ", "\n"), Color(0.2, 0.3, 0.5), "wear", ITEMS[i], 0.4)
+	code_text = _text("", Vector3(0, 1.5, -0.1), stand, 0.0032)
+	_text("COLOUR CODES", Vector3(0, 0.62, -0.1), stand, 0.0025)
+	for i in CODES.size():
+		var code: String = CODES[i][1]
+		var shade := Color(int(code[0]) / 9.0, int(code[1]) / 9.0, int(code[2]) / 9.0)
+		_button(stand, Vector3(-1.25 + i * 0.5, 0.45, 0), "%s\n%s" % CODES[i], shade.darkened(0.25), "colour", code, 0.4)
+	mirror = _critter(skin)
+	mirror.position = Vector3(2.2, 0, 0.2)
+	stand.add_child(mirror)
+
+func _build_tutorial() -> void:
+	var centre := ARENA + 10.0
+	_block(Vector3(centre, -0.5, 0), Vector3(20, 1, 16), Color(0.3, 0.48, 0.25), 0.0, "grass")
+	_block(Vector3(ARENA + 20.0, 5, 0), Vector3(1, 10, 16), Color(0.2, 0.3, 0.4), 0.0, "brick")
+	for side in [-1.0, 1.0]:
+		_block(Vector3(centre, 5, side * 8.0), Vector3(20, 10, 1), Color(0.2, 0.3, 0.4), 0.0, "brick")
+	_sign("TUTORIAL", Vector3(ARENA - 1.2, 1.9, 3.2), -PI / 2.0)
+	var lessons := [
+		"1. MOVE\nPut your paws on the ground\nand push yourself along",
+		"2. JUMP\nPush down hard and fast,\nthen lift your paws",
+		"3. CLIMB\nPress a paw on a wall\nand pull yourself up",
+		"4. TURN\nUse the right thumbstick.\nChange it on the computer",
+		"5. TAG\nOrange cats are it.\nThe stump is a safe spot",
+		"6. STYLE\nVisit the city for hats\nand colour codes",
+	]
+	for i in lessons.size():
+		var side := -1.0 if i % 2 == 0 else 1.0
+		_sign(lessons[i], Vector3(ARENA + 3.0 + i * 2.4, 1.1, side * 3.5), 0.0 if side < 0 else PI, 0.0028)
+	# practice course
+	for i in 4:
+		_block(Vector3(ARENA + 9.0 + i * 1.8, 0.2 + i * 0.3, 0), Vector3(1.0, 0.4 + i * 0.6, 1.6), Color(0.55, 0.38, 0.2))
+	_block(Vector3(ARENA + 18.0, 2.0, 0), Vector3(0.6, 4.0, 5.0), Color(0.5, 0.36, 0.24))
 
 func _build_clubhouse() -> void:
 	var shader := Shader.new()
@@ -376,6 +566,10 @@ func _build_clubhouse() -> void:
 	preview.rotation.y = TAU * 0.2 + PI
 	add_child(preview)
 	_build_computer()
+	_sign("CITY", Vector3(-7.0, 1.4, 1.8), PI / 2.0)
+	_sign("TUTORIAL", Vector3(7.0, 1.4, 1.8), -PI / 2.0)
+	_build_city()
+	_build_tutorial()
 
 func _screen_label(pos: Vector3, parent: Node, size: float) -> Label3D:
 	var label := _text("", pos, parent, size)
@@ -462,7 +656,7 @@ func _build_player() -> void:
 	body_shape.shape = sphere
 	body_shape.position = Vector3.DOWN * 0.45
 	player.add_child(body_shape)
-	var origin := XROrigin3D.new()
+	origin = XROrigin3D.new()
 	player.add_child(origin)
 	camera = XRCamera3D.new()
 	origin.add_child(camera)
@@ -476,7 +670,7 @@ func _build_player() -> void:
 		c.pose = "grip"
 		origin.add_child(c)
 		controllers.append(c)
-		var hand := _paw(skin)
+		var hand := _paw(skin, 2 if tracker == "left_hand" else 0)
 		player.add_child(hand)
 		hand.top_level = true
 		hand.visible = false
@@ -487,10 +681,65 @@ func _physics_process(delta: float) -> void:
 		# start in the middle of the stump wherever you stand in your room
 		player.position -= Vector3(camera.position.x, 0, camera.position.z)
 		centred = true
+	_turning(delta)
 	_move_player(delta)
 	_check_buttons()
 	_move_bots(delta)
 	_check_tags(delta)
+
+func _turn(angle: float) -> void:
+	var turn := Basis(Vector3.UP, angle)
+	var pivot := camera.global_position
+	var now := player.global_transform
+	player.global_transform = Transform3D(turn * now.basis, pivot + turn * (now.origin - pivot))
+	player.velocity = turn * player.velocity
+	planted = [null, null]
+	recent.clear()
+
+func _turning(delta: float) -> void:
+	var x := controllers[1].get_vector2("primary").x
+	if TURNS[turn_mode] == "SNAP":
+		if absf(x) > 0.7 and not stick_used:
+			_turn(-signf(x) * PI / 4.0)
+			stick_used = true
+		elif absf(x) < 0.3:
+			stick_used = false
+	elif TURNS[turn_mode] == "SMOOTH" and absf(x) > 0.2:
+		_turn(-x * 2.2 * delta)
+
+# where your real hand is, when the headset is tracking it without a controller
+func _tracked_hand(i: int) -> Dictionary:
+	if not use_hands:
+		return {}
+	var tracker := XRServer.get_tracker(HAND_TRACKERS[i]) as XRHandTracker
+	if tracker == null or not tracker.has_tracking_data:
+		return {}
+	var source := tracker.hand_tracking_source
+	if source == XRHandTracker.HAND_TRACKING_SOURCE_CONTROLLER:
+		return {}
+	if source != XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED and controllers[i].get_has_tracking_data():
+		return {}
+	var joint := func(id: int) -> Vector3:
+		return origin.global_transform * tracker.get_hand_joint_transform(id).origin
+	var palm: Vector3 = joint.call(XRHandTracker.HAND_JOINT_PALM)
+	var forward: Vector3 = joint.call(XRHandTracker.HAND_JOINT_MIDDLE_FINGER_PHALANX_PROXIMAL) - joint.call(XRHandTracker.HAND_JOINT_WRIST)
+	var across: Vector3 = joint.call(XRHandTracker.HAND_JOINT_INDEX_FINGER_PHALANX_PROXIMAL) - joint.call(XRHandTracker.HAND_JOINT_PINKY_FINGER_PHALANX_PROXIMAL)
+	var up := across.cross(forward) if i == 0 else forward.cross(across)
+	var facing := Basis.IDENTITY
+	if forward.length() > 0.01 and up.length() > 0.001:
+		facing = Basis.looking_at(forward.normalized(), up.normalized())
+	var tip: Vector3 = joint.call(XRHandTracker.HAND_JOINT_INDEX_FINGER_TIP)
+	var middle: Vector3 = joint.call(XRHandTracker.HAND_JOINT_MIDDLE_FINGER_TIP)
+	return {"pos": palm, "basis": facing,
+		"trigger": clampf(inverse_lerp(0.095, 0.045, tip.distance_to(palm)), 0.0, 1.0),
+		"grip": clampf(inverse_lerp(0.095, 0.045, middle.distance_to(palm)), 0.0, 1.0)}
+
+# trigger curls the pointing toe, grip curls the other two
+func _curl(hand: Node3D, trigger: float, grip: float) -> void:
+	var toes: Array = hand.get_meta("toes")
+	var index: int = hand.get_meta("index")
+	for k in 3:
+		toes[k].rotation.x = -1.4 * (trigger if k == index else grip)
 
 func _move_player(delta: float) -> void:
 	var head := camera.global_position
@@ -502,14 +751,26 @@ func _move_player(delta: float) -> void:
 	var push := Vector3.ZERO
 	var touching := 0
 	for i in 2:
-		var tracked := controllers[i].get_has_tracking_data() or not test_hands.is_empty()
+		var real := _tracked_hand(i) if test_hands.is_empty() else {}
+		var tracked := controllers[i].get_has_tracking_data() or not test_hands.is_empty() or not real.is_empty()
 		hands[i].visible = tracked
 		if not tracked:
 			planted[i] = null
 			continue
-		hands[i].global_basis = controllers[i].global_basis
-		var offset: Vector3 = test_hands[i] if not test_hands.is_empty() else controllers[i].global_position - head
-		var target := head + offset * (ARM_LENGTH if test_hands.is_empty() else 1.0)
+		var offset: Vector3
+		var reach_scale := ARM_LENGTH
+		if not test_hands.is_empty():
+			offset = test_hands[i]
+			reach_scale = 1.0
+		elif not real.is_empty():
+			offset = real.pos - head
+			hands[i].global_basis = real.basis
+			_curl(hands[i], real.trigger, real.grip)
+		else:
+			offset = controllers[i].global_position - head
+			hands[i].global_basis = controllers[i].global_basis
+			_curl(hands[i], controllers[i].get_float("trigger"), controllers[i].get_float("grip"))
+		var target := head + offset * reach_scale
 		# pulling away from the surface lets go straight away
 		if planted[i] != null:
 			var away: float = (target - planted[i]).dot(normals[i])
@@ -525,7 +786,7 @@ func _move_player(delta: float) -> void:
 			planted[i] = hit.position + hit.normal * HAND_RADIUS
 			normals[i] = hit.normal
 			var surface: String = hit.collider.get_meta("surface", "wood")
-			_play(surface, hit.position)
+			_play("rock" if surface == "brick" else surface, hit.position)
 			_buzz(i, clampf(0.25 + player.velocity.length() * 0.1, 0.25, 0.9), 0.05)
 		push += planted[i] - target
 		touching += 1
@@ -562,19 +823,88 @@ func _move_player(delta: float) -> void:
 func _stretched(radius: float, material: Material, pos: Vector3, parent: Node, stretch: Vector3) -> void:
 	_ball(radius, material, pos, parent).scale = stretch
 
-func _paw(material: Material) -> Node3D:
+func _paw(material: Material, index: int) -> Node3D:
 	var root := Node3D.new()
 	_stretched(HAND_RADIUS, material, Vector3.ZERO, root, Vector3(1.0, 0.75, 1.1))
+	var toes := []
 	for x in [-0.048, 0.0, 0.048]:
-		_ball(0.032, material, Vector3(x, 0, -0.08), root)
-		_ball(0.015, _material(PINK), Vector3(x, -0.027, -0.09), root)
+		var toe := Node3D.new()
+		toe.position = Vector3(x, 0, -0.045)
+		root.add_child(toe)
+		_ball(0.032, material, Vector3(0, 0, -0.04), toe)
+		_ball(0.015, _material(PINK), Vector3(0, -0.027, -0.05), toe)
+		toes.append(toe)
 	_stretched(0.035, _material(PINK), Vector3(0, -0.052, 0.01), root, Vector3(1.1, 0.5, 1.0))
+	root.set_meta("toes", toes)
+	root.set_meta("index", index)
 	return root
+
+func _cone(bottom: float, top: float, height: float, material: Material, pos: Vector3, parent: Node) -> MeshInstance3D:
+	var mesh := CylinderMesh.new()
+	mesh.bottom_radius = bottom
+	mesh.top_radius = top
+	mesh.height = height
+	mesh.radial_segments = 16
+	return _mesh(mesh, material, pos, parent)
+
+# a cosmetic, placed where it sits on a cat
+func _item(title: String) -> Node3D:
+	var root := Node3D.new()
+	var black := _material(Color(0.07, 0.07, 0.08))
+	var gold := _material(Color(1.0, 0.78, 0.15))
+	var middle := Vector3(0, 1.05, 0.03)
+	match title:
+		"TOP HAT":
+			_cone(0.19, 0.19, 0.025, black, Vector3(0, 0.99, 0.03), root)
+			_cone(0.12, 0.13, 0.2, black, Vector3(0, 1.09, 0.03), root)
+			_cone(0.128, 0.128, 0.04, _material(Color(0.8, 0.1, 0.15)), Vector3(0, 1.03, 0.03), root)
+		"PARTY HAT":
+			_cone(0.12, 0.0, 0.26, _material(Color(0.2, 0.7, 0.95)), Vector3(0, 1.09, 0.03), root)
+			_ball(0.035, _material(Color(1.0, 0.3, 0.6)), Vector3(0, 1.23, 0.03), root)
+		"CROWN":
+			_cone(0.13, 0.14, 0.07, gold, Vector3(0, 1.0, 0.03), root)
+			for i in 6:
+				var a := i * TAU / 6.0
+				_cone(0.035, 0.0, 0.09, gold, Vector3(sin(a) * 0.12, 1.07, 0.03 + cos(a) * 0.12), root)
+		"GLASSES":
+			middle = Vector3(0, 0.79, 0.29)
+			for side in [-1.0, 1.0]:
+				var ring := TorusMesh.new()
+				ring.inner_radius = 0.058
+				ring.outer_radius = 0.075
+				_mesh(ring, black, Vector3(side * 0.1, 0.79, 0.29), root).rotation.x = PI / 2.0
+			_panel(root, Vector3(0, 0.8, 0.29), Vector3(0.06, 0.014, 0.014), Color(0.07, 0.07, 0.08))
+		"BOW TIE":
+			middle = Vector3(0, 0.54, 0.24)
+			var red := _material(Color(0.85, 0.08, 0.12))
+			for side in [-1.0, 1.0]:
+				_cone(0.065, 0.0, 0.12, red, Vector3(side * 0.065, 0.54, 0.24), root).rotation.z = side * PI / 2.0
+			_ball(0.028, red, Vector3(0, 0.54, 0.25), root)
+		"HEADPHONES":
+			middle = Vector3(0, 0.88, 0.02)
+			for side in [-1.0, 1.0]:
+				_stretched(0.09, _material(Color(0.6, 0.3, 0.9)), Vector3(side * 0.27, 0.76, 0.02), root, Vector3(0.6, 1.0, 1.0))
+				_panel(root, Vector3(side * 0.26, 0.9, 0.02), Vector3(0.04, 0.2, 0.05), Color(0.07, 0.07, 0.08))
+			_panel(root, Vector3(0, 1.0, 0.02), Vector3(0.54, 0.04, 0.05), Color(0.07, 0.07, 0.08))
+	root.set_meta("middle", middle)
+	return root
+
+func _dress(cat: Node3D) -> void:
+	var old := cat.get_node_or_null("Gear")
+	if old:
+		cat.remove_child(old)
+		old.queue_free()
+	var gear := Node3D.new()
+	gear.name = "Gear"
+	cat.add_child(gear)
+	for title in worn:
+		if title in ITEMS:
+			gear.add_child(_item(title))
 
 func _critter(material: Material) -> Node3D:
 	var root := Node3D.new()
 	var pink := _material(PINK)
-	var white := _material(Color(0.95, 0.93, 0.88))
+	var white := _material(Color(0.95, 0.93, 0.88), "fur", 2.5, false)
 	_stretched(0.25, material, Vector3(0, 0.33, -0.02), root, Vector3(1.0, 1.15, 0.95))
 	_stretched(0.17, white, Vector3(0, 0.3, 0.12), root, Vector3(0.9, 1.15, 0.7))
 	_stretched(0.24, material, Vector3(0, 0.74, 0.03), root, Vector3(1.1, 0.92, 0.95))
@@ -604,7 +934,7 @@ func _critter(material: Material) -> Node3D:
 	for k in 12:
 		var t := k / 11.0
 		_ball(0.065 - t * 0.015, white if k > 9 else material, Vector3(sin(t * 2.5) * 0.12, 0.18 + t * t * 0.7, -0.24 - sin(t * PI) * 0.25), root)
-	var tag := _text("", Vector3(0, 1.25, 0), root, 0.003)
+	var tag := _text("", Vector3(0, 1.4, 0), root, 0.003)
 	tag.name = "Tag"
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	return root
@@ -612,7 +942,7 @@ func _critter(material: Material) -> Node3D:
 func _build_bots() -> void:
 	var names := ["MITTENS", "MOSS", "BEAN", "BISCUIT"]
 	for i in names.size():
-		var material := StandardMaterial3D.new()
+		var material := _textured(StandardMaterial3D.new(), "fur", 2.5, false)
 		var bot := _critter(material)
 		bot.get_node("Tag").text = names[i]
 		add_child(bot)
@@ -650,12 +980,12 @@ func _start_round() -> void:
 	_paint()
 
 func _paint() -> void:
-	skin.albedo_color = INFECTED if player_it else COLOURS[colour]
+	skin.albedo_color = INFECTED if player_it else _my_colour()
 	for i in bots.size():
 		bot_skins[i].albedo_color = INFECTED if bot_it[i] else COLOURS[(i + 2) % COLOURS.size()]
 
 func _outside(pos: Vector3) -> bool:
-	return Vector2(pos.x, pos.z).length() > SAFE
+	return Vector2(pos.x, pos.z).length() > SAFE and absf(pos.x) < ARENA
 
 func _move_bots(delta: float) -> void:
 	wander += delta
