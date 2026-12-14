@@ -41,4 +41,31 @@ func run() -> void:
 		game.player.position = Vector3(0, 1, 9)
 		await ticks(600)
 		expect(game.in_round, "mode %d runs a round" % mode)
+	game._press("mode", 2)
+	game._start_round()
+	await ticks(400)
+	expect(not game.player_it and not game.bot_it.has(true), "casual has nobody it")
+
+	game._press("mode", 1)
+	game.player.position = Vector3(0, game.HIGH + 0.75, 0)
+	game._start_round()
+	game.player_it = false
+	game.bot_it.fill(false)
+	game.bot_it[0] = true
+	game.cooldown = 0.0
+	game.bots[1].position = game.bots[0].position
+	await ticks(2)
+	expect(game.bot_it[0] and game.bot_it[1], "infection spreads and the first one stays infected")
+	for i in game.bots.size():
+		game.bot_it[i] = true
+	game.player_it = true
+	game.cooldown = 0.0
+	game._finish_tag(true)
+	expect(game.result_time > 0.0, "round ends when everyone is infected")
+	await ticks(500)
+	expect(game.result_time <= 0.0 and game._survivors() > 0, "a new round starts afterwards")
+
+	game.player.position = Vector3(0, game.HIGH + 0.75, 0)
+	game._press("page", "NAME")
+	expect(game.pages.NAME.visible and not game.pages.MODE.visible, "PC tabs switch pages")
 	quit(1 if failed else 0)

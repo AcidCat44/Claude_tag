@@ -36,6 +36,8 @@ const INFECTED := Color(1.0, 0.25, 0.05)
 const COLOURS: Array[Color] = [Color(0.85, 0.47, 0.34), Color(0.9, 0.15, 0.15), Color(0.95, 0.8, 0.15),
 	Color(0.2, 0.75, 0.3), Color(0.15, 0.45, 0.9), Color(0.6, 0.3, 0.85), Color(0.95, 0.95, 0.95), Color(0.12, 0.12, 0.12)]
 const MODES := ["TAG", "INFECTION", "CASUAL"]
+const ROUND_TIME := 90.0    # infection: last this long and the survivors win
+const PAGES := ["NAME", "COLOUR", "MODE", "LOBBY"]
 
 var player: CharacterBody3D
 var chest: MeshInstance3D
@@ -56,6 +58,11 @@ var player_it := false
 var mode := 0
 var cooldown := 0.0
 var in_round := false
+var time_left := 0.0
+var result := ""            # shown between infection rounds
+var result_time := 0.0
+var page := "MODE"
+var pages := {}
 var wander := 0.0
 var trunks: Array = []          # [position, radius], so bots walk round trees
 
@@ -66,9 +73,7 @@ var room_code := ""
 var buttons: Array = []
 var skin: StandardMaterial3D
 var hud: Label3D
-var name_text: Label3D
-var mode_text: Label3D
-var lobby_text: Label3D
+var screen_text: Label3D
 var preview: Node3D
 var sounds := {}
 var materials := {}
@@ -99,10 +104,18 @@ func _load_settings() -> void:
 
 func _apply_settings() -> void:
 	skin.albedo_color = COLOURS[colour]
-	name_text.text = "NAME: %s" % (player_name if player_name != "" else "_")
-	mode_text.text = "GAME MODE: %s\nwalk outside to start" % MODES[mode]
 	var kind := "PRIVATE  code %s" % room_code if private_lobby else "PUBLIC"
-	lobby_text.text = "LOBBY: %s\nonline coming soon (bots for now)" % kind
+	match page:
+		"NAME":
+			screen_text.text = "NAME: %s" % (player_name if player_name != "" else "_")
+		"COLOUR":
+			screen_text.text = "PICK YOUR COLOUR"
+		"MODE":
+			screen_text.text = "GAME MODE: %s\nwalk outside to start" % MODES[mode]
+		"LOBBY":
+			screen_text.text = "LOBBY: %s\nonline coming soon (bots for now)" % kind
+	for title in pages:
+		pages[title].visible = title == page
 	preview.get_node("Tag").text = player_name
 	var file := ConfigFile.new()
 	file.set_value("player", "name", player_name)
@@ -112,6 +125,8 @@ func _apply_settings() -> void:
 
 func _press(action: String, value: Variant) -> void:
 	match action:
+		"page":
+			page = value
 		"colour":
 			colour = value
 		"letter":
@@ -335,51 +350,36 @@ func _build_clubhouse() -> void:
 		var a := k * 0.34
 		var out := Vector3(sin(a), 0, cos(a))
 		_block(out * (STUMP + 1.1) + Vector3.UP * (HIGH - k * 0.58 - 0.125), Vector3(1.2, 0.25, 1.3), Color(0.55, 0.38, 0.2), a)
-	# little computer at the back, with a green screen
-	var desk := _board(5, "")
-	_panel(desk, Vector3(0, 0.95, -0.02), Vector3(0.9, 0.65, 0.08), Color(0.08, 0.08, 0.09))
-	_panel(desk, Vector3(0, 0.95, 0.025), Vector3(0.76, 0.52, 0.02), SCREEN)
-	_panel(desk, Vector3(0, 0.45, 0.08), Vector3(0.8, 0.07, 0.3), Color(0.12, 0.12, 0.13))
-	_text("CLAUDE TAG\n> meow_", Vector3(0, 0.95, 0.045), desk, 0.0024)
-
-	var colours := _board(3, "PICK YOUR COLOUR")
-	for i in COLOURS.size():
-		_button(colours, Vector3(-0.45 + (i % 4) * 0.3, 0.85 - (i / 4) * 0.3, 0), "", COLOURS[i], "colour", i)
 	preview = _critter(skin)
 	preview.position = Vector3(sin(TAU * 0.2) * 3.0, HIGH, cos(TAU * 0.2) * 3.0)
 	preview.rotation.y = TAU * 0.2 + PI
 	add_child(preview)
+	_build_computer()
 
-	var keys := _board(4, "")
-	name_text = _text("", Vector3(0, 1.45, 0), keys, 0.0032)
+func _build_computer() -> void:
+	var pc := Node3D.new()
+	pc.position = Vector3(0, HIGH, -(STUMP - 0.15))      # straight ahead when you spawn
+	add_child(pc)
+	_panel(pc, Vector3(0, 1.17, -0.11), Vector3(2.1, 1.22, 0.05), Color(0.08, 0.08, 0.09))
+	_panel(pc, Vector3(0, 1.17, -0.075), Vector3(1.96, 1.1, 0.02), SCREEN)
+	_panel(pc, Vector3(0, 0.34, -0.02), Vector3(2.0, 0.34, 0.1), Color(0.12, 0.12, 0.13))
+	screen_text = _text("", Vector3(0, 1.57, 0), pc, 0.0029)
+	for i in PAGES.size():
+		_button(pc, Vector3(-0.69 + i * 0.46, 0.36, 0.05), PAGES[i], Color(0.25, 0.25, 0.3), "page", PAGES[i], 0.42)
+	for title in PAGES:
+		var node := Node3D.new()
+		pc.add_child(node)
+		pages[title] = node
 	var letters := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	for i in letters.length():
-		_button(keys, Vector3(-0.6 + (i % 7) * 0.2, 1.15 - (i / 7) * 0.2, 0), letters[i], Color(0.2, 0.2, 0.24), "letter", letters[i])
-	_button(keys, Vector3(0.5, 0.55, 0), "DEL", Color(0.6, 0.15, 0.15), "delete", null)
-
-	var modes := _board(6, "")
-	mode_text = _text("", Vector3(0, 1.33, 0), modes, 0.0032)
+		_button(pages.NAME, Vector3(-0.66 + (i % 7) * 0.22, 1.33 - (i / 7) * 0.21, 0), letters[i], Color(0.2, 0.2, 0.24), "letter", letters[i])
+	_button(pages.NAME, Vector3(0.66, 0.7, 0), "DEL", Color(0.6, 0.15, 0.15), "delete", null)
+	for i in COLOURS.size():
+		_button(pages.COLOUR, Vector3(-0.45 + (i % 4) * 0.3, 1.2 - (i / 4) * 0.32, 0), "", COLOURS[i], "colour", i)
 	for i in MODES.size():
-		_button(modes, Vector3(0, 0.95 - i * 0.3, 0), MODES[i], Color(0.15, 0.35, 0.5), "mode", i, 0.8)
-
-	var lobby := _board(7, "")
-	lobby_text = _text("", Vector3(0, 1.3, 0), lobby, 0.0027)
-	_button(lobby, Vector3(0, 0.85, 0), "PUBLIC", Color(0.2, 0.45, 0.2), "lobby", false, 0.8)
-	_button(lobby, Vector3(0, 0.55, 0), "PRIVATE", Color(0.45, 0.2, 0.45), "lobby", true, 0.8)
-
-func _board(segment: int, title: String) -> Node3D:
-	var a := segment * TAU / 10.0
-	var board := Node3D.new()
-	board.position = Vector3(sin(a), 0, cos(a)) * (STUMP - 0.1)
-	board.rotation.y = a + PI      # face the middle
-	add_child(board)
-	board.position.y = HIGH
-	if segment != 5:
-		_panel(board, Vector3(0, 0.95, -0.07), Vector3(1.7, 1.5, 0.03), Color(0.08, 0.08, 0.09))
-		_panel(board, Vector3(0, 0.95, -0.055), Vector3(1.6, 1.4, 0.02), SCREEN)
-	if title != "":
-		_text(title, Vector3(0, 1.3, 0), board, 0.0032)
-	return board
+		_button(pages.MODE, Vector3(0, 1.3 - i * 0.27, 0), MODES[i], Color(0.15, 0.35, 0.5), "mode", i, 0.9)
+	_button(pages.LOBBY, Vector3(0, 1.15, 0), "PUBLIC", Color(0.2, 0.45, 0.2), "lobby", false, 0.9)
+	_button(pages.LOBBY, Vector3(0, 0.85, 0), "PRIVATE", Color(0.45, 0.2, 0.45), "lobby", true, 0.9)
 
 func _panel(parent: Node, pos: Vector3, size: Vector3, c: Color) -> void:
 	var mesh := BoxMesh.new()
@@ -399,6 +399,9 @@ func _button(board: Node3D, pos: Vector3, words: String, c: Color, action: Strin
 func _check_buttons() -> void:
 	for b in buttons:
 		var node: Node3D = b.node
+		if not node.is_visible_in_tree():
+			b.down = [false, false]
+			continue
 		for i in 2:
 			var local: Vector3 = node.to_local(hands[i].global_position)
 			var half: Vector3 = b.half
@@ -587,17 +590,28 @@ func _reset_round() -> void:
 	in_round = false
 	player_it = false
 	cooldown = 0.0
+	result_time = 0.0
 	for i in bots.size():
 		var a := PI + (i - 1.5) * 0.5
 		bots[i].position = Vector3(sin(a), 0, cos(a)) * 11.0
 		bot_it[i] = false
-		bot_skins[i].albedo_color = COLOURS[(i + 2) % COLOURS.size()]
+	if not bots.is_empty():
+		_paint()
 
 func _start_round() -> void:
 	in_round = true
 	cooldown = 5.0
+	time_left = ROUND_TIME
+	result_time = 0.0
+	player_it = false
+	bot_it.fill(false)
 	if MODES[mode] != "CASUAL":
-		bot_it[randi_range(0, bots.size() - 1)] = true
+		# anyone can start as it, including you
+		var first := randi_range(0, bots.size())
+		if first == bots.size():
+			player_it = true
+		else:
+			bot_it[first] = true
 	_paint()
 
 func _paint() -> void:
@@ -614,7 +628,8 @@ func _move_bots(delta: float) -> void:
 	for i in bots.size():
 		var bot := bots[i]
 		var dir := Vector3.ZERO
-		if in_round and bot_it[i]:
+		var playing: bool = in_round and MODES[mode] != "CASUAL" and result_time <= 0.0
+		if playing and bot_it[i]:
 			if cooldown > 0:
 				continue
 			# chase the closest one who is not it
@@ -626,7 +641,7 @@ func _move_bots(delta: float) -> void:
 				if not bot_it[j] and bot.position.distance_to(bots[j].position) < best:
 					best = bot.position.distance_to(bots[j].position)
 					dir = bots[j].position - bot.position
-		elif in_round:
+		elif playing:
 			for j in bots.size() + 1:
 				var chaser_is_it: bool = player_it if j == bots.size() else bot_it[j]
 				var chaser: Vector3 = me if j == bots.size() else bots[j].position
@@ -656,23 +671,43 @@ func _tagged() -> void:
 	_buzz(1, 1.0, 0.3)
 	_paint()
 
+func _survivors() -> int:
+	return bot_it.count(false) + (0 if player_it else 1)
+
+func _end_round(words: String) -> void:
+	result = words
+	result_time = 6.0
+
 func _check_tags(delta: float) -> void:
 	var me := camera.global_position + Vector3.DOWN * 0.4
 	if not in_round:
+		hud.text = ""
 		if _outside(me):
 			_start_round()
-		hud.text = ""
 		return
-	cooldown = maxf(cooldown - delta, 0.0)
-	var casual: bool = MODES[mode] == "CASUAL"
-	if casual:
-		hud.text = ""
-		return
-	hud.text = "YOU'RE IT!" if player_it else "RUN from the glowing orange one!"
-	if cooldown > 0:
-		hud.text += "  %d" % ceili(cooldown)
+	if MODES[mode] == "CASUAL":
+		hud.text = "CASUAL: no tagging, just explore"
 		return
 	var infection: bool = MODES[mode] == "INFECTION"
+	if result_time > 0.0:
+		hud.text = result
+		result_time -= delta
+		if result_time <= 0.0:
+			_start_round()
+		return
+	cooldown = maxf(cooldown - delta, 0.0)
+	if infection:
+		hud.text = "%s\nSurvivors: %d   Time: %d" % ["YOU'RE INFECTED! Tag them" if player_it else "SURVIVE!", _survivors(), ceili(time_left)]
+	else:
+		hud.text = "YOU'RE IT!" if player_it else "RUN from the glowing orange one!"
+	if cooldown > 0:
+		hud.text += "\nstarts in %d" % ceili(cooldown)
+		return
+	if infection:
+		time_left -= delta
+		if time_left <= 0.0:
+			_end_round("SURVIVORS WIN!")
+			return
 	for i in bots.size():
 		var near := bots[i].position + Vector3.UP * 0.5
 		# your hands can tag them
@@ -699,6 +734,5 @@ func _check_tags(delta: float) -> void:
 func _finish_tag(infection: bool) -> void:
 	cooldown = 1.0 if infection else 3.0
 	_tagged()
-	if infection and player_it and not bot_it.has(false):
-		_reset_round()
-		_paint()
+	if infection and _survivors() == 0:
+		_end_round("EVERYONE IS INFECTED!")
