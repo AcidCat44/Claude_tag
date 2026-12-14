@@ -7,6 +7,12 @@ func expect(ok: bool, what: String) -> void:
 	print(("ok   " if ok else "FAIL ") + what)
 	failed = failed or not ok
 
+# real seconds: the network does not speed up with the test
+func pause(seconds: float) -> void:
+	var until := Time.get_ticks_msec() + int(seconds * 1000)
+	while Time.get_ticks_msec() < until:
+		await process_frame
+
 func ticks(n: int) -> void:
 	for i in n:
 		await physics_frame
@@ -126,7 +132,7 @@ func run() -> void:
 	game.mod_menu.visible = true
 	for b in game.buttons:
 		for panel in game.menu_panels.values():
-			panel.visible = true
+			panel.visible = panel.is_ancestor_of(b.node)
 		game.mod_menu.visible = true
 		game.hands[0].global_position = b.node.global_position
 		game.hands[0].visible = true
@@ -307,21 +313,21 @@ func run() -> void:
 			break
 	expect(game.online and game.remotes.size() == 1 and game._active() == 0, "a real player appears and bots step aside")
 	friend.send({"t": "state", "p": [10, 1.5, 10, 0, 9.8, 1, 10, 10.2, 1, 10]})
-	await create_timer(1.0).timeout
+	await pause(1.0)
 	var pal: Dictionary = game.remotes.values()[0]
 	expect(pal.root.position.distance_to(Vector3(10, 0.76, 10)) < 0.5, "their movements show up")
 	expect(got.any(func(m): return m.t == "state"), "they receive your movements")
 
 	game.developer = true
 	game._command("MODKEY WRONGKEY99")
-	await create_timer(0.5).timeout
+	await pause(0.5)
 	expect(not game.moderator, "a wrong mod key is refused")
 	game._command("MODKEY CITESTKEY123")
-	await create_timer(0.5).timeout
+	await pause(0.5)
 	expect(game.moderator, "the right mod key works")
 	game._mod("ban")
 	game._shoot(pal.root.position + Vector3(0, 0.6, 3), Vector3(0, 0, -1))
-	await create_timer(1.0).timeout
+	await pause(1.0)
 	expect(game.remotes.is_empty() and got.any(func(m): return m.t == "bye"), "the ban gun removes them")
 	game._mod("kick")
 	await ticks(10)
