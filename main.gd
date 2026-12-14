@@ -1523,7 +1523,13 @@ func _critter(material: Material) -> Node3D:
 		ear.rotation.z = -side * 0.55
 		_stretched(0.068, white, Vector3(side * 0.095, 0.79, 0.24), root, Vector3(1.0, 1.1, 0.4))
 		_stretched(0.038, black, Vector3(side * 0.095, 0.79, 0.268), root, Vector3(1.0, 1.1, 0.4))
-		_ball(0.024, black, Vector3(side * 0.028, 0.66, 0.25), root)
+		# half of the mouth: together they make a sideways 3
+		for k in 11:
+			var a := PI + PI * k / 10.0
+			var x := side * 0.036 + cos(a) * 0.036
+			var y := 0.685 + sin(a) * 0.038
+			var z := 0.022 + sqrt(0.0625 - x * x - (y - 0.74) * (y - 0.74))
+			_ball(0.01, black, Vector3(x, y, z), root)
 		var paw := _paw(material, 2 if side < 0 else 0)
 		paw.name = "PawL" if side < 0 else "PawR"
 		paw.position = Vector3(side * 0.27, 0.27, 0.07)
