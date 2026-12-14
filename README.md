@@ -1,5 +1,8 @@
 # Claude Tag
+An unofficial Claude made Gorilla Tag clone
 
-An unofficial Gorilla Tag fan game for Meta Quest, made with Godot. Push off the ground with your hands; don't get tagged.
+## Requirements:
+Quest Headset, Developer mode and a way to install APKs!
 
-**Download:** get `ClaudeTag.apk` from the [latest release](https://github.com/AcidCat44/Claude_tag/releases/latest) and install it with SideQuest.
+## Disclaimer
+I don't own gorilla tag or their movement, this was made from scratch by Claude itself!
