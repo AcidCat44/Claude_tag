@@ -328,7 +328,9 @@ func run() -> void:
 	game._mod("ban")
 	game._shoot(pal.root.position + Vector3(0, 0.6, 3), Vector3(0, 0, -1))
 	await pause(1.0)
-	expect(game.remotes.is_empty() and got.any(func(m): return m.t == "bye"), "the ban gun removes them")
+	# the goodbye note can be lost as the server hangs up, so either sign counts
+	expect(game.remotes.is_empty() and (got.any(func(m): return m.t == "bye") or not reasons.is_empty()),
+		"the ban gun removes them (left=%d, friend told=%s)" % [game.remotes.size(), reasons])
 	game._mod("kick")
 	await ticks(10)
 	var before_bots: int = game._active()
