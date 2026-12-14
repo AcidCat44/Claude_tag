@@ -1062,7 +1062,7 @@ func _move_player(delta: float) -> void:
 
 func _in_bounds(p: Vector3) -> bool:
 	if p.y > 25.0:
-		return absf(p.x) < 6.1 and absf(p.z) < 11.1 and p.y < SKY.y + 8.1
+		return absf(p.x) < 6.1 and absf(p.z) < 11.1 and p.y > SKY.y - 1.0 and p.y < SKY.y + 8.1
 	if p.x < -ARENA + 0.6 and p.y > HIGH - 1.0:
 		return p.x > -ARENA - CITY_LONG + 0.4 and absf(p.z) < CITY_HALF - 0.4 and p.y < HIGH + 12.1
 	return absf(p.x) < ARENA - 0.4 and absf(p.z) < ARENA - 0.4 and p.y > -1.0 and p.y < CEILING + 0.1
