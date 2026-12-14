@@ -62,7 +62,8 @@ jobs:
 
       - name: Check the game script
         run: |
-          godot --headless --import
+          godot --headless --import || echo "Godot quit badly after importing; continuing"
+          test -f .godot/extension_list.cfg
           godot --headless --check-only --script res://main.gd
 
       - name: Export APK
