@@ -993,8 +993,8 @@ func _build_computer() -> void:
 		Color(0.9, 0.55, 0.2), Color(0.95, 0.75, 0.6), Color(0.08, 0.08, 0.08)]
 	for i in PAGES.size():
 		var y := 1.6 - i * 0.104
-		_rect(-0.73, y, 0.07, 0.065, -0.006, icon_colours[i])
-		var label := _screen_label(Vector3(-0.68, y + 0.025, 0.004), pc, 0.0014)
+		_rect(-0.745, y, 0.055, 0.055, -0.006, icon_colours[i])
+		var label := _screen_label(Vector3(-0.71, y + 0.02, 0.004), pc, 0.00112)
 		label.text = ICONS[i]
 		label.outline_size = 6
 		_clickable(-0.65, y, 0.3, 0.095, "page", PAGES[i])
