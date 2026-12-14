@@ -37,7 +37,8 @@ const COLOURS: Array[Color] = [Color(0.85, 0.47, 0.34), Color(0.9, 0.15, 0.15), 
 	Color(0.2, 0.75, 0.3), Color(0.15, 0.45, 0.9), Color(0.6, 0.3, 0.85), Color(0.95, 0.95, 0.95), Color(0.12, 0.12, 0.12)]
 const MODES := ["TAG", "INFECTION", "CASUAL"]
 const ROUND_TIME := 90.0    # infection: last this long and the survivors win
-const PAGES := ["NAME", "COLOUR", "MODE", "LOBBY"]
+const PAGES := ["ROOM", "NAME", "COLOUR", "MODE"]
+const COLOUR_NAMES := ["CLAY", "RED", "YELLOW", "GREEN", "BLUE", "PURPLE", "WHITE", "BLACK"]
 
 var player: CharacterBody3D
 var chest: MeshInstance3D
@@ -61,8 +62,9 @@ var in_round := false
 var time_left := 0.0
 var result := ""            # shown between infection rounds
 var result_time := 0.0
-var page := "MODE"
-var pages := {}
+var page := "ROOM"
+var typed := ""             # room code being typed
+var menu_text: Label3D
 var wander := 0.0
 var trunks: Array = []          # [position, radius], so bots walk round trees
 
@@ -104,18 +106,20 @@ func _load_settings() -> void:
 
 func _apply_settings() -> void:
 	skin.albedo_color = COLOURS[colour]
-	var kind := "PRIVATE  code %s" % room_code if private_lobby else "PUBLIC"
+	var menu := ""
+	for title in PAGES:
+		menu += ("> " if title == page else "  ") + title + "\n"
+	menu_text.text = menu
 	match page:
+		"ROOM":
+			var now := "PRIVATE %s" % room_code if private_lobby else "PUBLIC"
+			screen_text.text = "ROOM: %s\n\nTYPE A 4 LETTER CODE\nCODE: %s\nENTER = PRIVATE ROOM\nOPTION 1 = PUBLIC\n\nONLINE COMING SOON" % [now, typed]
 		"NAME":
-			screen_text.text = "NAME: %s" % (player_name if player_name != "" else "_")
+			screen_text.text = "NAME: %s_\n\nTYPE YOUR NAME\nDEL = ERASE" % player_name
 		"COLOUR":
-			screen_text.text = "PICK YOUR COLOUR"
+			screen_text.text = "COLOUR: %s\n\nOPTION 1 = PREVIOUS\nOPTION 2 = NEXT" % COLOUR_NAMES[colour]
 		"MODE":
-			screen_text.text = "GAME MODE: %s\nwalk outside to start" % MODES[mode]
-		"LOBBY":
-			screen_text.text = "LOBBY: %s\nonline coming soon (bots for now)" % kind
-	for title in pages:
-		pages[title].visible = title == page
+			screen_text.text = "MODE: %s\n\nOPTION 1 = TAG\nOPTION 2 = INFECTION\nOPTION 3 = CASUAL\n\nWALK OUTSIDE TO START" % MODES[mode]
 	preview.get_node("Tag").text = player_name
 	var file := ConfigFile.new()
 	file.set_value("player", "name", player_name)
@@ -127,22 +131,39 @@ func _press(action: String, value: Variant) -> void:
 	match action:
 		"page":
 			page = value
+		"arrow":
+			page = PAGES[posmod(PAGES.find(page) + value, PAGES.size())]
+		"letter":
+			if page == "NAME" and player_name.length() < 12:
+				player_name += value
+			elif page == "ROOM" and typed.length() < 4:
+				typed += value
+		"delete":
+			if page == "NAME":
+				player_name = player_name.left(-1)
+			elif page == "ROOM":
+				typed = typed.left(-1)
+		"enter":
+			if page == "ROOM" and typed.length() == 4:
+				_press("lobby", typed)
+		"lobby":             # an empty code means public
+			room_code = value
+			private_lobby = room_code != ""
+			typed = ""
+		"option":
+			if page == "ROOM" and value == 0:
+				_press("lobby", "")
+			elif page == "COLOUR" and value < 2:
+				_press("colour", posmod(colour + (1 if value == 1 else -1), COLOURS.size()))
+			elif page == "MODE":
+				_press("mode", value)
 		"colour":
 			colour = value
-		"letter":
-			if player_name.length() < 12:
-				player_name += value
-		"delete":
-			player_name = player_name.left(-1)
+			if in_round:
+				_paint()
 		"mode":
 			mode = value
 			_reset_round()
-		"lobby":
-			private_lobby = value
-			room_code = ""
-			if private_lobby:
-				for i in 4:
-					room_code += char(randi_range(65, 90))
 	_apply_settings()
 
 # ---------- sound and vibration ----------
@@ -356,30 +377,46 @@ func _build_clubhouse() -> void:
 	add_child(preview)
 	_build_computer()
 
+func _screen_label(pos: Vector3, parent: Node, size: float) -> Label3D:
+	var label := _text("", pos, parent, size)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	label.modulate = Color(0.6, 1.0, 0.55)
+	return label
+
 func _build_computer() -> void:
 	var pc := Node3D.new()
 	pc.position = Vector3(0, HIGH, -(STUMP - 0.15))      # straight ahead when you spawn
 	add_child(pc)
-	_panel(pc, Vector3(0, 1.17, -0.11), Vector3(2.1, 1.22, 0.05), Color(0.08, 0.08, 0.09))
-	_panel(pc, Vector3(0, 1.17, -0.075), Vector3(1.96, 1.1, 0.02), SCREEN)
-	_panel(pc, Vector3(0, 0.34, -0.02), Vector3(2.0, 0.34, 0.1), Color(0.12, 0.12, 0.13))
-	screen_text = _text("", Vector3(0, 1.57, 0), pc, 0.0029)
-	for i in PAGES.size():
-		_button(pc, Vector3(-0.69 + i * 0.46, 0.36, 0.05), PAGES[i], Color(0.25, 0.25, 0.3), "page", PAGES[i], 0.42)
-	for title in PAGES:
-		var node := Node3D.new()
-		pc.add_child(node)
-		pages[title] = node
-	var letters := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-	for i in letters.length():
-		_button(pages.NAME, Vector3(-0.66 + (i % 7) * 0.22, 1.33 - (i / 7) * 0.21, 0), letters[i], Color(0.2, 0.2, 0.24), "letter", letters[i])
-	_button(pages.NAME, Vector3(0.66, 0.7, 0), "DEL", Color(0.6, 0.15, 0.15), "delete", null)
-	for i in COLOURS.size():
-		_button(pages.COLOUR, Vector3(-0.45 + (i % 4) * 0.3, 1.2 - (i / 4) * 0.32, 0), "", COLOURS[i], "colour", i)
-	for i in MODES.size():
-		_button(pages.MODE, Vector3(0, 1.3 - i * 0.27, 0), MODES[i], Color(0.15, 0.35, 0.5), "mode", i, 0.9)
-	_button(pages.LOBBY, Vector3(0, 1.15, 0), "PUBLIC", Color(0.2, 0.45, 0.2), "lobby", false, 0.9)
-	_button(pages.LOBBY, Vector3(0, 0.85, 0), "PRIVATE", Color(0.45, 0.2, 0.45), "lobby", true, 0.9)
+	var beige := Color(0.66, 0.62, 0.5)
+	var shade := Color(0.45, 0.42, 0.34)
+	var dark := Color(0.09, 0.09, 0.08)
+	# chunky monitor, neck and desk
+	_panel(pc, Vector3(0, 1.22, -0.09), Vector3(1.9, 1.1, 0.12), beige)
+	_panel(pc, Vector3(0, 1.24, -0.025), Vector3(1.68, 0.9, 0.02), dark)
+	_panel(pc, Vector3(0, 1.24, -0.012), Vector3(1.6, 0.82, 0.01), Color(0.02, 0.12, 0.04))
+	_panel(pc, Vector3(0.72, 0.73, -0.02), Vector3(0.06, 0.04, 0.02), Color(0.3, 1.0, 0.3))
+	_panel(pc, Vector3(0, 0.62, -0.09), Vector3(0.55, 0.14, 0.1), shade)
+	_panel(pc, Vector3(0, 0.1, 0.15), Vector3(0.9, 0.2, 0.45), shade)
+	menu_text = _screen_label(Vector3(-0.74, 1.6, 0), pc, 0.0024)
+	screen_text = _screen_label(Vector3(-0.26, 1.6, 0), pc, 0.0021)
+
+	var board := Node3D.new()
+	board.position = Vector3(0, 0.43, 0.3)
+	board.rotation.x = deg_to_rad(-55)
+	pc.add_child(board)
+	_panel(board, Vector3(0.07, 0, -0.08), Vector3(2.16, 0.7, 0.08), beige)
+	var rows := ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"]
+	for r in rows.size():
+		for i in rows[r].length():
+			var key: String = rows[r][i]
+			_button(board, Vector3(-0.9 + i * 0.16 + r * 0.03, 0.23 - r * 0.155, 0), key, dark, "letter", key, 0.135)
+	_button(board, Vector3(0.6, -0.08, 0), "DEL", Color(0.55, 0.12, 0.1), "delete", null, 0.18)
+	_button(board, Vector3(0.5, -0.235, 0), "ENTER", Color(0.1, 0.4, 0.15), "enter", null, 0.3)
+	for i in 3:
+		_button(board, Vector3(0.83, 0.23 - i * 0.155, 0), "OPT %d" % (i + 1), Color(0.75, 0.42, 0.1), "option", i, 0.2)
+	_button(board, Vector3(1.04, 0.23, 0), "UP", shade, "arrow", -1, 0.17)
+	_button(board, Vector3(1.04, 0.075, 0), "DOWN", shade, "arrow", 1, 0.17)
 
 func _panel(parent: Node, pos: Vector3, size: Vector3, c: Color) -> void:
 	var mesh := BoxMesh.new()
@@ -387,13 +424,11 @@ func _panel(parent: Node, pos: Vector3, size: Vector3, c: Color) -> void:
 	_mesh(mesh, _material(c), pos, parent)
 
 func _button(board: Node3D, pos: Vector3, words: String, c: Color, action: String, value: Variant, width := 0.17) -> void:
-	if action == "colour":
-		width = 0.22
 	var mesh := BoxMesh.new()
-	mesh.size = Vector3(width, 0.17, 0.08)
+	mesh.size = Vector3(width, 0.13, 0.08)
 	var node := _mesh(mesh, _material(c), pos, board)
 	if words != "":
-		_text(words, Vector3(0, 0, 0.045), node, 0.0027)
+		_text(words, Vector3(0, 0, 0.045), node, 0.0021)
 	buttons.append({"node": node, "half": mesh.size / 2.0, "action": action, "value": value, "down": [false, false]})
 
 func _check_buttons() -> void:

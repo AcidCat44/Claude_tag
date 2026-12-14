@@ -65,7 +65,28 @@ func run() -> void:
 	await ticks(500)
 	expect(game.result_time <= 0.0 and game._survivors() > 0, "a new round starts afterwards")
 
-	game.player.position = Vector3(0, game.HIGH + 0.75, 0)
+	# type on the keyboard the way a player would
 	game._press("page", "NAME")
-	expect(game.pages.NAME.visible and not game.pages.MODE.visible, "PC tabs switch pages")
+	game.player_name = ""
+	for letter in "CAT":
+		game._press("letter", letter)
+	expect(game.player_name == "CAT", "typing changes your name")
+	game._press("arrow", -1)
+	for letter in "MEOW":
+		game._press("letter", letter)
+	game._press("enter", null)
+	expect(game.private_lobby and game.room_code == "MEOW", "ENTER sets a private room code")
+	game._press("page", "MODE")
+	game._press("option", 1)
+	expect(game.mode == 1, "OPTION 2 picks infection")
+
+	# touch every key with a paw
+	var pressed := 0
+	for b in game.buttons:
+		game.hands[0].global_position = b.node.global_position
+		game.hands[0].visible = true
+		b.down = [false, false]
+		game._check_buttons()
+		pressed += 1 if b.down[0] else 0
+	expect(pressed == game.buttons.size(), "all %d keys can be touched" % game.buttons.size())
 	quit(1 if failed else 0)

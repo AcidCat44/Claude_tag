@@ -15,7 +15,7 @@ func run() -> void:
 	DirAccess.make_dir_absolute("res://shots")
 	var h: float = game.HIGH
 	var views := {
-		"inside": [Vector3(0, h + 1.2, 0.3), Vector3(0, h + 0.95, -4)],
+		"inside": [Vector3(0, h + 1.25, -1.9), Vector3(0, h + 0.9, -4)],
 		"outside": [Vector3(4.5, 5.0, 12.5), Vector3(1.5, 3.5, 0)],
 		"cat": [game.preview.position * 0.55 + Vector3(0, h * 0.45 + 0.9, 0), game.preview.position + Vector3(0, 0.55, 0)],
 	}
