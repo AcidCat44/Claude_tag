@@ -98,6 +98,8 @@ func run() -> void:
 	expect(game.mode == 1, "OPTION 2 picks infection")
 
 	# touch every key with a paw
+	game.owned = game.ITEMS.duplicate()
+	game._apply_settings()
 	var pressed := 0
 	for b in game.buttons:
 		game.hands[0].global_position = b.node.global_position
@@ -122,7 +124,7 @@ func run() -> void:
 	game._press("wear", "TOP HAT")
 	game._press("wear", "CROWN")
 	game._press("wear", "GLASSES")
-	expect(game.worn == ["CROWN", "GLASSES"] and game.mirrors[1].get_node("Gear").get_child_count() == 2, "one hat at a time, and it shows on the cat")
+	expect(game.worn == ["CROWN", "GLASSES"] and game.mirrors[0].get_node("Gear").get_child_count() == 2, "one hat at a time, and it shows on the cat")
 
 	await ticks(30)
 	var head: Vector3 = game.camera.global_position
