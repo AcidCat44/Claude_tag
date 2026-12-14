@@ -68,6 +68,8 @@ jobs:
       - name: Check the game script
         shell: bash
         run: |
+          node server/test.js
+          MOD_KEY=CITESTKEY123 PORT=8765 node server/server.js &
           godot --headless --import || echo "Godot quit badly after importing; continuing"
           test -f .godot/extension_list.cfg
           godot --headless --check-only --script res://main.gd

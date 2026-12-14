@@ -21,6 +21,25 @@ func run() -> void:
 	game.bot_count = 0
 	game._reset_round()
 	await ticks(30)
+	expect(game.area == game.Area.MENU and game.track == "menu", "starts in the main menu with its song")
+	game.vessel_done = false
+	game.tutorial_done = false
+	game._press("menu_play", null)
+	await ticks(3)
+	expect(game.track == "vessel" and game.menu_panels.name.visible, "new players make a vessel")
+	game.player_name = ""
+	for letter in "ACID":
+		game._press("vletter", letter)
+	game._press("vnext", "colour")
+	game.set_physics_process(false)
+	game.hands[0].visible = true
+	game.hands[0].global_position = game.menu_panels.colour.to_global(Vector3(0.42, game.sliders[1].y, -1.07))
+	game._check_sliders()
+	expect(game.rgb[1] == 9, "sliding a paw changes the colour")
+	game.set_physics_process(true)
+	game._press("vnext", "done")
+	await ticks(5)
+	expect(game.vessel_done and game.area == game.Area.SKY_ROOM and game.player_name == "ACID", "then comes the tutorial")
 	game._teleport(game.SKY + Vector3(0, 0.75, 8))
 	game.tutorial_done = false
 	await ticks(60)
@@ -50,7 +69,7 @@ func run() -> void:
 	game._press("mode", 0)
 	game.player.position = Vector3(0, 1, 9)
 	await ticks(30)
-	expect(not game.in_round and not game.music.playing, "no tag game without bots")
+	expect(not game.in_round, "no tag game without bots")
 	game.bot_count = 4
 	await ticks(5)
 	for mode in 3:
@@ -58,7 +77,7 @@ func run() -> void:
 		game.player.position = Vector3(0, 1, 9)
 		await ticks(600)
 		expect(game.in_round, "mode %d runs a round" % mode)
-		expect(game.music.playing == (mode != 2), "song plays only in tag and infection")
+		expect(game.track == ("forest" if mode == 2 else "tag"), "right song for mode %d (%s)" % [mode, game.track])
 	game._press("mode", 2)
 	game._start_round()
 	await ticks(400)
@@ -166,7 +185,7 @@ func run() -> void:
 	expect(game.player.position.x < -game.ARENA - 1.0 and game.player.position.y > game.HIGH, "stump leads into the city (%s)" % game.player.position)
 	game._press("mode", 1)
 	await ticks(5)
-	expect(game.area == game.Area.CITY and game._mode_now() == "CASUAL" and not game.in_round and not game.music.playing, "city is always casual")
+	expect(game.area == game.Area.CITY and game._mode_now() == "CASUAL" and not game.in_round, "city is always casual")
 	expect(game.bots[0].position.x < -game.ARENA and game.bots[0].visible, "bots follow you to the city")
 	game._teleport(Vector3(10, 1, 10))
 	await ticks(5)
@@ -246,4 +265,56 @@ func run() -> void:
 	expect(str(game.cmd_log.back()).contains("latest") and not game.updating, "UPDATE knows when you are up to date")
 	game._on_latest(HTTPRequest.RESULT_SUCCESS, 200, '{"tag_name": "build-100", "assets": [{"name": "x.apk", "browser_download_url": "https://example.com/x.apk"}]}')
 	expect(str(game.cmd_log.back()).contains("No download"), "UPDATE only downloads from your repository")
+	# credits song at the computer
+	game._teleport(game.STUMP_AT + Vector3(0, game.HIGH + 0.75, 0))
+	game._press("page", "CREDITS")
+	await ticks(5)
+	expect(game.track == "credits", "credits song plays with the credits")
+	game._press("page", "ROOM")
+
+	# a second player on a real server
+	game.bot_count = 3
+	game.server_url = "ws://127.0.0.1:8765"
+	game._connect()
+	var friend = load("res://net.gd").new()
+	root.add_child(friend)
+	var got := []
+	friend.received.connect(func(m): got.append(m))
+	var reasons := []
+	friend.dropped.connect(func(r): reasons.append(r))
+	for i in 600:
+		await process_frame
+		if game.online:
+			break
+	friend.start("ws://127.0.0.1:8765", {"t": "join", "room": "PUBLIC", "code": "FRIEND", "name": "PAL", "colour": "900"})
+	for i in 600:
+		await process_frame
+		if game.remotes.size() == 1:
+			break
+	expect(game.online and game.remotes.size() == 1 and game._active() == 0, "a real player appears and bots step aside")
+	friend.send({"t": "state", "p": [10, 1.5, 10, 0, 9.8, 1, 10, 10.2, 1, 10]})
+	await create_timer(1.0).timeout
+	var pal: Dictionary = game.remotes.values()[0]
+	expect(pal.root.position.distance_to(Vector3(10, 0.76, 10)) < 0.5, "their movements show up")
+	expect(got.any(func(m): return m.t == "state"), "they receive your movements")
+
+	game.developer = true
+	game._command("MODKEY WRONGKEY99")
+	await create_timer(0.5).timeout
+	expect(not game.moderator, "a wrong mod key is refused")
+	game._command("MODKEY CITESTKEY123")
+	await create_timer(0.5).timeout
+	expect(game.moderator, "the right mod key works")
+	game._mod("ban")
+	game._shoot(pal.root.position + Vector3(0, 0.6, 3), Vector3(0, 0, -1))
+	await create_timer(1.0).timeout
+	expect(game.remotes.is_empty() and got.any(func(m): return m.t == "bye"), "the ban gun removes them")
+	game._mod("kick")
+	await ticks(10)
+	var before_bots: int = game._active()
+	game._shoot(game.bots[0].global_position + Vector3(0, 0.6, 3), Vector3(0, 0, -1))
+	expect(game._active() == before_bots - 1, "the kick gun removes a bot")
+	game._toggle_mods()
+	expect(game.mod_menu.visible, "developers can open the mod menu")
+
 	quit(1 if failed else 0)

@@ -31,7 +31,10 @@ func run() -> void:
 	game._press("colour", "852")
 	views["stand"] = [game.STUMP_AT + Vector3(0, h + 1.5, -1.0), game.STUMP_AT + Vector3(0, h + 0.9, 3.5)]
 	views["computer"] = [game.STUMP_AT + Vector3(0, h + 1.35, -1.9), game.STUMP_AT + Vector3(0, h + 0.9, -4)]
+	views["menu"] = [game.MENU_AT + Vector3(0, 1.0, 0.2), game.MENU_AT + Vector3(0, 0.95, -1.1)]
+	views["colour"] = [game.MENU_AT + Vector3(0, 1.0, 0.2), game.MENU_AT + Vector3(0, 0.95, -1.1)]
 	for title in views:
+		game._show_menu("colour" if title == "colour" else "title")
 		camera.position = views[title][0]
 		camera.look_at(views[title][1])
 		camera.make_current()

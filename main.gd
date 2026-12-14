@@ -1,4 +1,5 @@
 extends Node3D
+const Net := preload("res://net.gd")
 # Claude Tag: push off things with your hands, don't get tagged.
 
 const GRAVITY := 9.8
@@ -12,7 +13,9 @@ const CITY_LONG := 34.0
 const CITY_HALF := 16.0
 const CEILING := 16.0
 const SKY := Vector3(0, 40, 0)     # the tutorial room, above everything
-enum Area { FOREST, CITY, SKY_ROOM }
+enum Area { FOREST, CITY, SKY_ROOM, MENU }
+const MENU_AT := Vector3(0, 100, 0)
+const LAVENDER := Color(0.68, 0.68, 0.82)
 const STUMP := 4.0          # inner radius of the clubhouse
 const SAFE := 4.7           # no tagging closer to the middle than this
 const HIGH := 5.0           # height of the stump floor
@@ -43,9 +46,9 @@ const COLOURS: Array[Color] = [Color(0.85, 0.47, 0.34), Color(0.9, 0.15, 0.15), 
 	Color(0.2, 0.75, 0.3), Color(0.15, 0.45, 0.9), Color(0.6, 0.3, 0.85), Color(0.95, 0.95, 0.95), Color(0.12, 0.12, 0.12)]
 const MODES := ["TAG", "INFECTION", "CASUAL"]
 const ROUND_TIME := 90.0    # infection: last this long and the survivors win
-const PAGES := ["ROOM", "NAME", "COLOUR", "MODE", "TURN", "MOVEMENT", "CMD"]
-const ICONS := ["My Room", "Name", "Colour", "Modes", "Turning", "Hands", "Command"]
-const WINDOWS := ["Room", "Your Name", "Colour Settings", "Game Modes", "Turning", "Hand Tracking", "Command Prompt"]
+const PAGES := ["ROOM", "NAME", "COLOUR", "MODE", "TURN", "MOVEMENT", "CMD", "CREDITS"]
+const ICONS := ["My Room", "Name", "Colour", "Modes", "Turning", "Hands", "Command", "Credits"]
+const WINDOWS := ["Room", "Your Name", "Colour Settings", "Game Modes", "Turning", "Hand Tracking", "Command Prompt", "Credits"]
 const DEV_AT := Vector3(0, 70, 0)
 const DEV_PHRASE := "i am a miner"
 const REPO := "AcidCat44/Claude_tag"
@@ -123,6 +126,28 @@ var last_good := Vector3.ZERO
 var fitting: Node3D          # the store's try-on cat
 var wardrobe: Array = []     # [item, button] pairs inside the stump
 var music: AudioStreamPlayer
+var tracks := {}
+var track := ""
+var vessel_done := false
+var menu_panels := {}
+var sliders: Array = []
+var swatch: MeshInstance3D
+var menu_name: Label3D
+var player_code := ""
+var net: Node
+var server_url := ""
+var online := false           # joined a room
+var my_id := 0
+var host_id := 0
+var remotes := {}             # id -> {root, skin, hands, data, to}
+var send_wait := 0.0
+var moderator := false        # the server accepted the mod key
+var developer := false        # typed the developer phrase
+var mod_menu: Node3D
+var mod_status: Label3D
+var gun := ""
+var low_gravity := false
+var held := [false, false]    # menu button, trigger
 var hand_mode := [false, false]
 var last_rel: Array = [null, null]
 var settle := [0, 0]
@@ -149,9 +174,10 @@ func _ready() -> void:
 	_make_sounds()
 	build_root = self
 	music = AudioStreamPlayer.new()
-	var song: AudioStreamOggVorbis = load("res://music.ogg")
-	song.loop = true
-	music.stream = song
+	for title in ["menu", "vessel", "forest", "city", "tag", "credits"]:
+		var song: AudioStreamOggVorbis = load("res://music/%s.ogg" % title)
+		song.loop = true
+		tracks[title] = song
 	music.volume_db = -8.0
 	add_child(music)
 	_build_world()
@@ -159,6 +185,14 @@ func _ready() -> void:
 	_build_dev_room()
 	_build_player()
 	_build_bots()
+	_build_menu()
+	_build_mod_menu()
+	net = Net.new()
+	add_child(net)
+	net.received.connect(_on_message)
+	net.dropped.connect(_on_dropped)
+	_find_server()
+	_apply_settings()
 	_apply_settings()
 
 # ---------- settings ----------
@@ -175,6 +209,12 @@ func _load_settings() -> void:
 		bot_count = maxi(int(file.get_value("player", "bot_command", 0)), 0)
 		owned = Array(file.get_value("player", "owned", worn.duplicate()))
 		tutorial_done = bool(file.get_value("player", "tutorial_done", false))
+		vessel_done = bool(file.get_value("player", "vessel_done", false))
+		player_code = str(file.get_value("player", "player_code", ""))
+	if player_code.length() != 6:
+		player_code = ""
+		for i in 6:
+			player_code += "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[randi_range(0, 31)]
 
 func _code() -> String:
 	return "%d%d%d" % rgb
@@ -197,7 +237,7 @@ func _apply_settings() -> void:
 	match page:
 		"ROOM":
 			var now := "PRIVATE %s" % room_code if private_lobby else "PUBLIC"
-			screen_text.text = "ROOM: %s\n\nTYPE A 4 LETTER CODE\nCODE: %s\nENTER = PRIVATE ROOM\nOPTION 1 = PUBLIC\n\nONLINE COMING SOON" % [now, typed]
+			screen_text.text = "ROOM: %s\n\nTYPE A 4 LETTER CODE\nCODE: %s\nENTER = PRIVATE ROOM\nOPTION 1 = PUBLIC\n\nYOUR PLAYER CODE: %s\n%s" % [now, typed, player_code, _room_status()]
 		"NAME":
 			screen_text.text = "NAME: %s_\n\nTYPE YOUR NAME\nDEL = ERASE" % player_name
 		"COLOUR":
@@ -210,6 +250,15 @@ func _apply_settings() -> void:
 			screen_text.text = "HAND TRACKING: %s\n\nOPTION 1 = ON\nOPTION 2 = OFF\nENTER = SWITCH\n\nOFF NEEDS CONTROLLERS" % ("ON" if use_hands else "OFF")
 	if page == "CMD":
 		screen_text.text = "\n".join(PackedStringArray(cmd_log.slice(maxi(cmd_log.size() - 7, 0)))) + "\nC:\\> " + cmd_line + "_"
+	if page == "CREDITS":
+		screen_text.text = "CLAUDE TAG  version %d\n\nGame made by Claude (Anthropic)\nfor AcidCat44\nMusic and mockups: AcidCat44\n\nMade with Godot. Unofficial fan\ngame, not tied to Gorilla Tag." % version
+	if menu_name:
+		menu_name.text = player_name
+		swatch.material_override = _flat(_my_colour())
+		for k in 3:
+			sliders[k].handle.position.x = -0.2 + rgb[k] / 9.0 * 0.62
+	if online:
+		net.send({"t": "look", "name": player_name, "colour": _code(), "worn": worn})
 	for label in code_texts:
 		label.text = "YOUR CODE: %s" % _code()
 	for cat in [preview] + mirrors:
@@ -235,6 +284,8 @@ func _apply_settings() -> void:
 	file.set_value("player", "bot_command", mini(bot_count, 20))     # huge numbers are not reloaded
 	file.set_value("player", "owned", owned)
 	file.set_value("player", "tutorial_done", tutorial_done)
+	file.set_value("player", "vessel_done", vessel_done)
+	file.set_value("player", "player_code", player_code)
 	file.save("user://settings.cfg")
 
 func _press(action: String, value: Variant) -> void:
@@ -289,7 +340,29 @@ func _press(action: String, value: Variant) -> void:
 			trying.clear()
 		"finish_tutorial":
 			tutorial_done = true
-			_teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
+			_enter_game()
+		"menu_play":
+			if vessel_done:
+				_after_menu()
+			else:
+				_show_menu("name")
+		"menu_vessel":
+			_show_menu("name")
+		"vletter":
+			if player_name.length() < 12:
+				player_name += value
+		"vdelete":
+			player_name = player_name.left(-1)
+		"vnext":
+			if value == "colour":
+				if player_name.strip_edges() == "":
+					player_name = "PLAYER"
+				_show_menu("colour")
+			else:
+				vessel_done = true
+				_after_menu()
+		"mod":
+			_mod(value)
 		"dev_exit":
 			_teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
 		"dev_fly":
@@ -309,6 +382,7 @@ func _press(action: String, value: Variant) -> void:
 			room_code = value
 			private_lobby = room_code != ""
 			typed = ""
+			_connect()
 		"option":
 			if page == "ROOM" and value == 0:
 				_press("lobby", "")
@@ -358,6 +432,8 @@ func _command(line: String) -> void:
 		"developer":
 			if rest == DEV_PHRASE:
 				_say("Welcome, miner.")
+				developer = true
+				_say("Mod menu: press Y, or type MODS")
 				_teleport(DEV_AT + Vector3(0, 0.75, 0))
 			else:
 				_say("Access denied.")
@@ -373,7 +449,20 @@ func _command(line: String) -> void:
 				_say("Use: BOT 5")
 		"update":
 			_update()
+		"mods":
+			if developer:
+				_toggle_mods()
+			else:
+				_say("Unknown command. Type HELP")
+		"modkey":
+			if online and words.size() == 2:
+				net.send({"t": "modkey", "key": words[1]})
+				_say("Checking...")
+				cmd_log[-2] = "C:\\> MODKEY ********"
+			else:
+				_say("Join a server first.")
 		"credits":
+			page = "CREDITS"
 			_say("CLAUDE TAG  version %d" % version)
 			_say("Game made by Claude (Anthropic)")
 			_say("for AcidCat44. Song: AcidCat44.")
@@ -1079,7 +1168,8 @@ func _check_buttons() -> void:
 
 func _build_player() -> void:
 	player = CharacterBody3D.new()
-	player.position = STUMP_AT + Vector3(0, HIGH + 0.75, 0) if tutorial_done else SKY + Vector3(0, 0.75, 8)
+	player.position = MENU_AT + Vector3(0, 0.75, 0)
+	area = Area.MENU
 	last_good = player.position
 	player.collision_layer = 2
 	player.collision_mask = 1
@@ -1124,12 +1214,9 @@ func _physics_process(delta: float) -> void:
 	_sync_bots()
 	_move_bots(delta)
 	_check_tags(delta)
-	var game_on: bool = in_round and _mode_now() != "CASUAL"
-	if game_on != music.playing:
-		if game_on:
-			music.play()
-		else:
-			music.stop()
+	_play_music()
+	_online(delta)
+	_check_mods()
 
 func _teleport(to: Vector3) -> void:
 	var offset := camera.global_position - player.global_position
@@ -1298,7 +1385,7 @@ func _move_player(delta: float) -> void:
 		if fly and controllers[1].get_float("trigger") > 0.5:
 			player.velocity = -camera.global_basis.z * 8.0
 		else:
-			player.velocity.y -= GRAVITY * delta
+			player.velocity.y -= GRAVITY * delta * (0.3 if low_gravity else 1.0)
 		if player.is_on_floor():
 			player.velocity.x = move_toward(player.velocity.x, 0, 6 * delta)
 			player.velocity.z = move_toward(player.velocity.z, 0, 6 * delta)
@@ -1313,6 +1400,8 @@ func _move_player(delta: float) -> void:
 		recent.clear()
 
 func _in_bounds(p: Vector3) -> bool:
+	if p.y > 85.0:
+		return absf(p.x) < 2.6 and absf(p.z) < 2.6 and p.y < MENU_AT.y + 6.0
 	if p.y > 55.0:
 		return absf(p.x) < 6.6 and absf(p.z) < 6.6 and p.y > DEV_AT.y - 1.0 and p.y < DEV_AT.y + 6.1
 	if p.y > 25.0:
@@ -1323,6 +1412,8 @@ func _in_bounds(p: Vector3) -> bool:
 
 func _area() -> Area:
 	var p := camera.global_position
+	if p.y > 85.0:
+		return Area.MENU
 	if p.y > 25.0:
 		return Area.SKY_ROOM
 	return Area.CITY if p.x < -ARENA - 0.3 else Area.FOREST
@@ -1338,18 +1429,25 @@ func _stretched(radius: float, material: Material, pos: Vector3, parent: Node, s
 
 func _paw(material: Material, index: int) -> Node3D:
 	var root := Node3D.new()
-	_stretched(HAND_RADIUS, material, Vector3.ZERO, root, Vector3(1.0, 0.75, 1.1))
+	var magenta := _material(Color(0.82, 0.05, 0.78))
+	_ball(HAND_RADIUS, material, Vector3.ZERO, root)
+	_stretched(0.042, magenta, Vector3(0, -0.062, 0.005), root, Vector3(1.0, 0.55, 1.0))
+	var thumb := 1.0 if index == 2 else -1.0      # thumbs point inwards
 	var toes := []
-	for x in [-0.048, 0.0, 0.048]:
+	# [where it joins the palm, which way it points]
+	var layout := [[Vector3(-0.042, 0, -0.055), -0.12], [Vector3(0.042, 0, -0.055), 0.12], [Vector3(thumb * 0.065, 0, 0.005), thumb * 1.2]]
+	for spot in layout:
 		var toe := Node3D.new()
-		toe.position = Vector3(x, 0, -0.045)
+		toe.position = spot[0]
 		root.add_child(toe)
-		_ball(0.032, material, Vector3(0, 0, -0.04), toe)
-		_ball(0.015, _material(PINK), Vector3(0, -0.027, -0.05), toe)
+		var tilt := Node3D.new()
+		tilt.rotation.y = -spot[1]
+		toe.add_child(tilt)
+		_stretched(0.033, material, Vector3(0, 0, -0.033), tilt, Vector3(1.0, 0.85, 1.6))
+		_stretched(0.016, magenta, Vector3(0, -0.027, -0.043), tilt, Vector3(1.0, 0.5, 1.2))
 		toes.append(toe)
-	_stretched(0.035, _material(PINK), Vector3(0, -0.052, 0.01), root, Vector3(1.1, 0.5, 1.0))
 	root.set_meta("toes", toes)
-	root.set_meta("index", index)
+	root.set_meta("index", 1 if index == 2 else 0)   # the finger by the thumb
 	return root
 
 func _cone(bottom: float, top: float, height: float, material: Material, pos: Vector3, parent: Node) -> MeshInstance3D:
@@ -1416,44 +1514,27 @@ func _dress(cat: Node3D, items: Array) -> void:
 
 func _critter(material: Material) -> Node3D:
 	var root := Node3D.new()
-	var pink := _material(PINK)
-	var white := _material(Color(0.95, 0.93, 0.88), "fur", 2.5, false)
-	_stretched(0.25, material, Vector3(0, 0.33, -0.02), root, Vector3(1.0, 1.15, 0.95))
-	_stretched(0.17, white, Vector3(0, 0.3, 0.12), root, Vector3(0.9, 1.15, 0.7))
-	_stretched(0.24, material, Vector3(0, 0.74, 0.03), root, Vector3(1.1, 0.92, 0.95))
-	_stretched(0.09, white, Vector3(0, 0.68, 0.22), root, Vector3(1.3, 0.8, 0.8))
-	_ball(0.025, pink, Vector3(0, 0.715, 0.295), root)
+	var white := _material(Color(0.96, 0.96, 0.96))
+	var black := _material(Color(0.03, 0.03, 0.03))
+	_cone(0.17, 0.17, 0.46, material, Vector3(0, 0.3, 0), root)
+	_ball(0.25, material, Vector3(0, 0.74, 0.02), root)
 	for side in [-1.0, 1.0]:
-		# ears
-		for ear in [[0.11, 0.2, material, 0.0], [0.065, 0.13, pink, 0.045]]:
-			var cone := CylinderMesh.new()
-			cone.top_radius = 0.0
-			cone.bottom_radius = ear[0]
-			cone.height = ear[1]
-			var node := _mesh(cone, ear[2], Vector3(side * 0.16, 0.97 - ear[3] * 0.3, 0.02 + ear[3]), root)
-			node.rotation.z = -side * 0.35
-		_ball(0.055, _material(Color(0.55, 0.85, 0.2)), Vector3(side * 0.1, 0.79, 0.215), root)
-		_stretched(0.03, _material(Color.BLACK), Vector3(side * 0.1, 0.79, 0.262), root, Vector3(0.45, 1.3, 0.5))
-		for k in [-1.0, 0.0, 1.0]:
-			var whisker := BoxMesh.new()
-			whisker.size = Vector3(0.2, 0.006, 0.006)
-			var hair := _mesh(whisker, white, Vector3(side * 0.2, 0.69 + k * 0.025, 0.26), root)
-			hair.rotation = Vector3(0, side * 0.3, side * k * 0.18)
-		# arms and feet
-		_stretched(0.08, material, Vector3(side * 0.25, 0.3, 0.07), root, Vector3(0.9, 1.8, 0.9))
-		_ball(0.085, white, Vector3(side * 0.27, 0.15, 0.1), root)
-		_stretched(0.1, material, Vector3(side * 0.14, 0.08, 0.08), root, Vector3(1.0, 0.75, 1.35))
-	# curly tail
-	for k in 12:
-		var t := k / 11.0
-		_ball(0.065 - t * 0.015, white if k > 9 else material, Vector3(sin(t * 2.5) * 0.12, 0.18 + t * t * 0.7, -0.24 - sin(t * PI) * 0.25), root)
+		var ear := _cone(0.13, 0.0, 0.3, material, Vector3(side * 0.19, 0.95, 0.0), root)
+		ear.rotation.z = -side * 0.55
+		_stretched(0.068, white, Vector3(side * 0.095, 0.79, 0.24), root, Vector3(1.0, 1.1, 0.4))
+		_stretched(0.038, black, Vector3(side * 0.095, 0.79, 0.268), root, Vector3(1.0, 1.1, 0.4))
+		_ball(0.024, black, Vector3(side * 0.028, 0.66, 0.25), root)
+		var paw := _paw(material, 2 if side < 0 else 0)
+		paw.name = "PawL" if side < 0 else "PawR"
+		paw.position = Vector3(side * 0.27, 0.27, 0.07)
+		root.add_child(paw)
 	var tag := _text("", Vector3(0, 1.4, 0), root, 0.003)
 	tag.name = "Tag"
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	return root
 
 func _active() -> int:
-	return mini(bot_count, bots.size())
+	return 0 if not remotes.is_empty() else mini(bot_count, bots.size())
 
 func _build_bots() -> void:
 	_sync_bots()
@@ -1482,7 +1563,7 @@ func _place_bot(i: int) -> void:
 	bots[i].position = Vector3(sin(a), 0, cos(a)) * (11.0 + (i / 9) % 8 * 1.5)
 	if area == Area.CITY:
 		bots[i].position = Vector3(-ARENA - 6.0 - (i % 3) * 5.0, HIGH, ((i / 3) % 3 - 1) * 5.0 + 1.5)
-	bots[i].visible = area != Area.SKY_ROOM
+	bots[i].visible = area == Area.FOREST or area == Area.CITY
 
 func _reset_round() -> void:
 	in_round = false
@@ -1592,6 +1673,9 @@ func _end_round(words: String) -> void:
 
 func _check_tags(delta: float) -> void:
 	var me := camera.global_position + Vector3.DOWN * 0.4
+	if not remotes.is_empty():
+		_online_tags(delta)
+		return
 	if area != Area.FOREST:
 		hud.text = "CITY: casual only" if area == Area.CITY else ""
 		return
@@ -1654,3 +1738,400 @@ func _finish_tag(infection: bool) -> void:
 	_tagged()
 	if infection and _survivors() == 0:
 		_end_round("EVERYONE IS INFECTED!")
+
+# ---------- main menu and vessel creation ----------
+
+func _panel_text(words: String, pos: Vector3, parent: Node, size: float, ink := Color.WHITE) -> Label3D:
+	var label := _text(words, pos, parent, size)
+	label.modulate = ink
+	label.outline_size = 4
+	return label
+
+func _menu_panel(title: String, parent: Node) -> Node3D:
+	var panel := Node3D.new()
+	parent.add_child(panel)
+	_panel(panel, Vector3(0, 0.95, -1.12), Vector3(1.7, 1.15, 0.03), LAVENDER)
+	menu_panels[title] = panel
+	return panel
+
+func _build_menu() -> void:
+	var room := Node3D.new()
+	room.position = MENU_AT
+	add_child(room)
+	build_root = room
+	_block(Vector3(0, -0.5, 0), Vector3(5, 1, 5), Color(0.2, 0.18, 0.3), 0.0, "rock")
+	for side in [-1.0, 1.0]:
+		_barrier(Vector3(side * 3.0, 2, 0), Vector3(1, 5, 7))
+		_barrier(Vector3(0, 2, side * 3.0), Vector3(7, 5, 1))
+	var title := _menu_panel("title", room)
+	_panel_text("Claude", Vector3(-0.2, 1.2, -1.09), title, 0.0085, Color(1.0, 0.52, 0.32))
+	_panel_text("Tag", Vector3(0.44, 1.2, -1.09), title, 0.0085, Color(0.82, 0.02, 1.0))
+	_button(title, Vector3(-0.3, 0.7, -1.07), "PLAY", Color(0.45, 0.45, 0.5), "menu_play", null, 0.45)
+	_button(title, Vector3(0.3, 0.7, -1.07), "VESSEL", Color(0.45, 0.45, 0.5), "menu_vessel", null, 0.45)
+
+	var naming := _menu_panel("name", room)
+	_panel_text("Name your vessle", Vector3(0, 1.43, -1.09), naming, 0.0036)
+	_panel(naming, Vector3(0, 1.25, -1.09), Vector3(1.1, 0.16, 0.02), Color(0.6, 0.6, 0.6))
+	menu_name = _panel_text("", Vector3(0, 1.25, -1.07), naming, 0.003)
+	_panel(naming, Vector3(0, 0.79, -1.095), Vector3(1.5, 0.68, 0.02), Color(0.6, 0.6, 0.6))
+	var rows := ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"]
+	for r in rows.size():
+		for i in rows[r].length():
+			var key: String = rows[r][i]
+			_button(naming, Vector3(-0.63 + i * 0.14 + r * 0.03, 1.05 - r * 0.15, -1.06), key, Color(0.3, 0.3, 0.35), "vletter", key, 0.12)
+	_button(naming, Vector3(0.45, 0.6, -1.06), "DEL", Color(0.55, 0.15, 0.15), "vdelete", null, 0.2)
+	_button(naming, Vector3(0.68, 0.45, -1.06), "Next", Color(0.45, 0.45, 0.62), "vnext", "colour", 0.26)
+
+	var colouring := _menu_panel("colour", room)
+	_panel_text("Choose your vessle's Colour", Vector3(0, 1.43, -1.09), colouring, 0.0032)
+	swatch = MeshInstance3D.new()
+	var square := BoxMesh.new()
+	square.size = Vector3(0.4, 0.4, 0.02)
+	swatch.mesh = square
+	swatch.position = Vector3(-0.55, 1.05, -1.09)
+	colouring.add_child(swatch)
+	var inks := [Color(1, 0, 0), Color(0.3, 1, 0), Color(0, 0, 1)]
+	for k in 3:
+		var y := 1.18 - k * 0.22
+		_panel(colouring, Vector3(0.11, y, -1.09), Vector3(0.68, 0.035, 0.015), Color(0.22, 0.17, 0.17))
+		var handle := _ball(0.001, _flat(inks[k]), Vector3(-0.2, y, -1.07), colouring)
+		var knob := BoxMesh.new()
+		knob.size = Vector3(0.1, 0.13, 0.04)
+		handle.mesh = knob
+		sliders.append({"handle": handle, "y": y})
+	_button(colouring, Vector3(0.68, 0.5, -1.06), "Next", Color(0.45, 0.45, 0.62), "vnext", "done", 0.26)
+	build_root = self
+	_show_menu("title")
+
+func _show_menu(which: String) -> void:
+	for title in menu_panels:
+		menu_panels[title].visible = title == which
+
+# slide a paw along a colour bar
+func _check_sliders() -> void:
+	if not menu_panels.colour.visible:
+		return
+	for i in 2:
+		if not hands[i].visible:
+			continue
+		var at: Vector3 = menu_panels.colour.to_local(hands[i].global_position)
+		for k in 3:
+			if absf(at.y - sliders[k].y) < 0.09 and at.x > -0.3 and at.x < 0.52 and absf(at.z + 1.07) < 0.15:
+				var value := clampi(roundi((at.x + 0.2) / 0.62 * 9.0), 0, 9)
+				if value != rgb[k]:
+					rgb[k] = value
+					_buzz(i, 0.3, 0.02)
+					_apply_settings()
+
+func _after_menu() -> void:
+	if tutorial_done:
+		_enter_game()
+	else:
+		_teleport(SKY + Vector3(0, 0.75, 8))
+
+func _enter_game() -> void:
+	_show_menu("title")
+	_teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
+	_connect()
+
+# ---------- music ----------
+
+func _wanted_track() -> String:
+	if area == Area.MENU:
+		return "menu" if menu_panels.title.visible else "vessel"
+	if area == Area.SKY_ROOM or camera.global_position.y > 55.0:
+		return ""
+	if page == "CREDITS" and camera.global_position.distance_to(pc.global_position) < 5.0:
+		return "credits"
+	if area == Area.CITY:
+		return "city"
+	if in_round and _mode_now() != "CASUAL":
+		return "tag"
+	return "forest" if MODES[mode] == "CASUAL" else ""
+
+func _play_music() -> void:
+	var wanted := _wanted_track()
+	if wanted == track:
+		return
+	track = wanted
+	music.stop()
+	if track != "":
+		music.stream = tracks[track]
+		music.play()
+
+# ---------- online ----------
+
+# the address lives in server.txt on GitHub, so changing it needs no new build
+func _address(words: String) -> String:
+	for line in words.split("\n"):
+		var url := line.strip_edges()
+		if url.begins_with("wss://") or url.begins_with("ws://127.0.0.1"):
+			return url
+	return ""
+
+func _find_server() -> void:
+	if FileAccess.file_exists("res://server.txt"):
+		server_url = _address(FileAccess.get_file_as_string("res://server.txt"))
+	if not can_quit or DisplayServer.get_name() == "headless":
+		return
+	var request := HTTPRequest.new()
+	add_child(request)
+	request.request_completed.connect(func(result: int, status: int, _headers, body: PackedByteArray):
+		request.queue_free()
+		if result == HTTPRequest.RESULT_SUCCESS and status == 200:
+			var found := _address(body.get_string_from_utf8())
+			if found != "" and found != server_url:
+				server_url = found
+				if area != Area.MENU:
+					_connect())
+	request.request("https://raw.githubusercontent.com/%s/main/server.txt" % REPO)
+
+func _connect() -> void:
+	_leave_room()
+	if server_url == "" or not net:
+		return
+	net.start(server_url, {"t": "join", "room": room_code if private_lobby else "PUBLIC", "code": player_code,
+		"name": player_name, "colour": _code(), "worn": worn})
+
+func _room_status() -> String:
+	if server_url == "":
+		return "NO SERVER SET UP YET"
+	if not online:
+		return "CONNECTING..."
+	var names := PackedStringArray()
+	for id in remotes:
+		names.append("%s %s" % [remotes[id].data.name, remotes[id].data.code])
+	return "ONLINE: %d PLAYER(S)\n%s" % [remotes.size() + 1, "\n".join(names.slice(0, 3))]
+
+func _add_remote(data: Dictionary) -> void:
+	var id := int(data.get("id", 0))
+	if not remotes.has(id):
+		var material := _textured(StandardMaterial3D.new(), "fur", 2.5, false)
+		var root := _critter(material)
+		add_child(root)
+		root.get_node("PawL").top_level = true
+		root.get_node("PawR").top_level = true
+		remotes[id] = {"root": root, "skin": material, "data": data, "to": [], "it": false}
+		_reset_round()
+	var other: Dictionary = remotes[id]
+	other.data = data
+	var code := str(data.get("colour", "853"))
+	if code.length() == 3 and code.is_valid_int():
+		other.skin.albedo_color = INFECTED if other.it else Color(int(code[0]) / 9.0, int(code[1]) / 9.0, int(code[2]) / 9.0)
+	other.root.get_node("Tag").text = str(data.get("name", "PLAYER"))
+	_dress(other.root, data.get("worn", []))
+
+func _remove_remote(id: int) -> void:
+	if remotes.has(id):
+		remotes[id].root.queue_free()
+		remotes.erase(id)
+		_reset_round()
+
+func _leave_room() -> void:
+	if net:
+		net.stop()
+	online = false
+	moderator = false
+	for id in remotes.keys():
+		_remove_remote(id)
+
+func _on_dropped(reason: String) -> void:
+	_leave_room()
+	_say(reason)
+	_apply_settings()
+
+func _on_message(m: Dictionary) -> void:
+	match str(m.get("t", "")):
+		"welcome":
+			online = true
+			my_id = int(m.id)
+			host_id = int(m.host)
+			for peer in m.peers:
+				_add_remote(peer)
+			_apply_settings()
+		"join":
+			_add_remote(m.peer)
+		"leave":
+			_remove_remote(int(m.id))
+		"host":
+			host_id = int(m.id)
+		"state":
+			if remotes.has(int(m.id)):
+				remotes[int(m.id)].to = m.p
+		"game":
+			in_round = bool(m.on)
+			var chosen: Array = m.it.map(func(v): return int(v))
+			_set_it(chosen)
+		"mod":
+			moderator = bool(m.ok)
+			_say("Moderator: yes" if moderator else "Wrong key.")
+			_apply_settings()
+		"bye":
+			net.stop()
+			_on_dropped(str(m.get("reason", "Removed.")))
+
+func _online(delta: float) -> void:
+	for id in remotes:
+		var other: Dictionary = remotes[id]
+		var p: Array = other.to
+		if p.size() != 10:
+			continue
+		var blend := minf(delta * 14.0, 1.0)
+		var root: Node3D = other.root
+		root.position = root.position.lerp(Vector3(p[0], p[1] - 0.74, p[2]), blend)
+		root.rotation.y = lerp_angle(root.rotation.y, p[3], blend)
+		var left: Node3D = root.get_node("PawL")
+		var right: Node3D = root.get_node("PawR")
+		left.global_position = left.global_position.lerp(Vector3(p[4], p[5], p[6]), blend)
+		right.global_position = right.global_position.lerp(Vector3(p[7], p[8], p[9]), blend)
+	send_wait -= delta
+	if online and send_wait <= 0.0:
+		send_wait = 0.066
+		var head := camera.global_position
+		var ahead := -camera.global_basis.z
+		var l: Vector3 = hands[0].global_position if hands[0].visible else head + Vector3(-0.25, -0.5, 0)
+		var r: Vector3 = hands[1].global_position if hands[1].visible else head + Vector3(0.25, -0.5, 0)
+		net.send({"t": "state", "p": [head.x, head.y, head.z, atan2(ahead.x, ahead.z), l.x, l.y, l.z, r.x, r.y, r.z]})
+
+func _set_it(chosen: Array) -> void:
+	var mine := my_id in chosen
+	if mine != player_it:
+		player_it = mine
+		_tagged()
+	skin.albedo_color = INFECTED if player_it else _my_colour()
+	for id in remotes:
+		var was: bool = remotes[id].it
+		remotes[id].it = id in chosen
+		if was != remotes[id].it:
+			_add_remote(remotes[id].data)
+
+func _it_ids() -> Array:
+	var ids := [my_id] if player_it else []
+	for id in remotes:
+		if remotes[id].it:
+			ids.append(id)
+	return ids
+
+# with real players, the longest-connected one referees for everybody
+func _online_tags(delta: float) -> void:
+	var casual := _mode_now() == "CASUAL"
+	hud.text = "" if casual or not in_round else ("YOU'RE IT!" if player_it else "RUN!")
+	if my_id != host_id:
+		return
+	cooldown = maxf(cooldown - delta, 0.0)
+	var people := {my_id: [camera.global_position, hands[0].global_position, hands[1].global_position]}
+	for id in remotes:
+		var p: Array = remotes[id].to
+		if p.size() == 10:
+			people[id] = [Vector3(p[0], p[1], p[2]), Vector3(p[4], p[5], p[6]), Vector3(p[7], p[8], p[9])]
+	var chosen: Array = _it_ids()
+	var playing := people.keys().filter(func(id): return _outside(people[id][0]))
+	if MODES[mode] == "CASUAL":
+		in_round = false
+		chosen = []
+	elif not in_round or chosen.is_empty() or (MODES[mode] == "INFECTION" and chosen.size() >= people.size()):
+		in_round = playing.size() >= 2
+		chosen = [playing.pick_random()] if in_round else []
+		cooldown = 5.0
+	elif cooldown <= 0.0:
+		for hunter in chosen.duplicate():
+			for prey in playing:
+				if prey in chosen or not people.has(hunter) or not _outside(people[hunter][0]):
+					continue
+				var body: Vector3 = people[prey][0] + Vector3.DOWN * 0.3
+				if people[hunter].any(func(at): return at.distance_to(body) < 0.6):
+					chosen.append(prey)
+					if MODES[mode] == "TAG":
+						chosen.erase(hunter)
+					cooldown = 1.0 if MODES[mode] == "INFECTION" else 3.0
+					break
+			if cooldown > 0.0:
+				break
+	_set_it(chosen)
+	if send_wait <= 0.0:
+		net.send({"t": "game", "it": chosen, "on": in_round})
+
+# ---------- mod menu ----------
+
+func _build_mod_menu() -> void:
+	mod_menu = Node3D.new()
+	mod_menu.visible = false
+	add_child(mod_menu)
+	_panel(mod_menu, Vector3(0, 0, -0.06), Vector3(1.0, 0.82, 0.02), Color(0.1, 0.08, 0.16))
+	mod_status = _text("", Vector3(0, 0.33, 0), mod_menu, 0.0018)
+	var entries := [["FLY", "fly"], ["SPEED", "speed"], ["LOW GRAVITY", "gravity"], ["KICK GUN", "kick"],
+		["BAN GUN", "ban"], ["NO GUN", "nogun"], ["DEV ROOM", "room"], ["CLOSE", "close"]]
+	for i in entries.size():
+		var colour_of := Color(0.55, 0.15, 0.15) if entries[i][1] in ["kick", "ban"] else Color(0.2, 0.25, 0.45)
+		_button(mod_menu, Vector3(-0.23 + (i % 2) * 0.46, 0.18 - (i / 2) * 0.17, 0), entries[i][0], colour_of, "mod", entries[i][1], 0.42)
+
+func _toggle_mods() -> void:
+	mod_menu.visible = developer and not mod_menu.visible
+	if mod_menu.visible:
+		var ahead := -camera.global_basis.z
+		ahead.y = 0
+		ahead = ahead.normalized() if ahead.length() > 0.01 else Vector3.FORWARD
+		mod_menu.global_position = camera.global_position + ahead * 0.75 + Vector3.DOWN * 0.15
+		mod_menu.rotation.y = atan2(-ahead.x, -ahead.z)
+		_mod_text()
+
+func _mod_text() -> void:
+	mod_status.text = "MOD MENU   fly:%s speed:%s low-g:%s\ngun: %s (trigger to shoot)" % ["on" if fly else "off",
+		"on" if super_speed else "off", "on" if low_gravity else "off", gun.to_upper() if gun else "none"]
+
+func _mod(what: String) -> void:
+	if not developer:
+		return
+	match what:
+		"fly": fly = not fly
+		"speed": super_speed = not super_speed
+		"gravity": low_gravity = not low_gravity
+		"kick", "ban": gun = what
+		"nogun": gun = ""
+		"room": _teleport(DEV_AT + Vector3(0, 0.75, 0))
+		"close": mod_menu.visible = false
+	_mod_text()
+
+# whoever is closest to the line the right paw points along
+func _shoot(from: Vector3, way: Vector3) -> void:
+	var best := 0.6
+	var hit_remote := 0
+	var hit_bot := -1
+	for id in remotes:
+		var to: Vector3 = remotes[id].root.global_position + Vector3.UP * 0.6 - from
+		var off := (to - way * to.dot(way)).length()
+		if to.dot(way) > 0.0 and off < best:
+			best = off
+			hit_remote = id
+	for i in _active():
+		var to: Vector3 = bots[i].global_position + Vector3.UP * 0.6 - from
+		var off := (to - way * to.dot(way)).length()
+		if to.dot(way) > 0.0 and off < best:
+			best = off
+			hit_bot = i
+			hit_remote = 0
+	_play("tag", from)
+	if hit_remote:
+		if moderator:
+			net.send({"t": gun, "id": hit_remote})
+		else:
+			_say("Real players need MODKEY first.")
+			mod_status.text = "type MODKEY [key] on the PC first"
+	elif hit_bot >= 0:
+		bot_count = maxi(_active() - 1, 0)
+		var gone: Node3D = bots.pop_at(hit_bot)
+		gone.queue_free()
+		bot_skins.remove_at(hit_bot)
+		bot_it.remove_at(hit_bot)
+
+func _check_mods() -> void:
+	_check_sliders()
+	var menu_button := controllers[0].is_button_pressed("by_button")
+	if menu_button and not held[0]:
+		_toggle_mods()
+	held[0] = menu_button
+	var pulled: bool = trigger[1] > 0.6
+	if developer and gun != "" and pulled and not held[1] and hands[1].visible and not mod_menu.visible:
+		_shoot(hands[1].global_position, -hands[1].global_basis.z.normalized())
+		_buzz(1, 0.8, 0.1)
+	held[1] = pulled
