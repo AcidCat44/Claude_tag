@@ -121,6 +121,9 @@ func run() -> void:
 	game.owned = game.ITEMS.duplicate()
 	game._apply_settings()
 	var pressed := 0
+	for panel in game.menu_panels.values():
+		panel.visible = true
+	game.mod_menu.visible = true
 	for b in game.buttons:
 		game.hands[0].global_position = b.node.global_position
 		game.hands[0].visible = true
@@ -128,6 +131,8 @@ func run() -> void:
 		game._check_buttons()
 		pressed += 1 if b.down[0] else 0
 	expect(pressed == game.buttons.size(), "all %d keys can be touched" % game.buttons.size())
+	game.mod_menu.visible = false
+	game._show_menu("title")
 	game.player.position = game.STUMP_AT + Vector3(0, game.HIGH + 0.75, 0)
 	game._press("page", "COLOUR")
 	game._press("option", 0)
@@ -257,6 +262,9 @@ func run() -> void:
 	game.clicking = [false, false]
 	game._check_mouse()
 	expect(game.cursor_at.x < -0.7 and game.cursor_at.y > 1.55, "a paw on the pad moves the pointer (%s)" % game.cursor_at)
+
+	game.set_physics_process(true)
+	game.trigger = [0.0, 0.0]
 
 	# reading GitHub's answer
 	game.version = 99
