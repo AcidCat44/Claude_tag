@@ -758,24 +758,6 @@ func _build_stump() -> void:
 	build_root = self
 	_build_tutorial()
 
-func _build_dev_room() -> void:
-	var room := Node3D.new()
-	room.position = DEV_AT
-	add_child(room)
-	build_root = room
-	var wall := Color(0.2, 0.12, 0.32)
-	_block(Vector3(0, -0.5, 0), Vector3(14, 1, 14), Color(0.3, 0.3, 0.36), 0.0, "rock")
-	_block(Vector3(0, 6.5, 0), Vector3(14, 1, 14), wall, 0.0, "brick")
-	for side in [-1.0, 1.0]:
-		_block(Vector3(side * 7.0, 3, 0), Vector3(1, 6, 14), wall, 0.0, "brick")
-		_block(Vector3(0, 3, side * 7.0), Vector3(14, 6, 1), wall, 0.0, "brick")
-	_text("DEV ROOM\n@AcidCat44\n\nFLY: hold the right trigger", Vector3(0, 2.0, -4.0), room, 0.006)
-	var actions := [["BACK TO\nSTUMP", "dev_exit", Color(0.6, 0.15, 0.15)], ["FLY\nON / OFF", "dev_fly", Color(0.15, 0.4, 0.6)],
-		["SPEED\nON / OFF", "dev_speed", Color(0.2, 0.5, 0.2)]]
-	for i in actions.size():
-		_button(room, Vector3(-0.7 + i * 0.7, 0.7, -1.2), actions[i][0], actions[i][2], actions[i][1], null, 0.5)
-	build_root = self
-
 func _screen_label(pos: Vector3, parent: Node, size: float) -> Label3D:
 	var label := _text("", pos, parent, size)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
