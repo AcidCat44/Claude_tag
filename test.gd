@@ -190,6 +190,19 @@ func run() -> void:
 			await ticks(1)
 		expect(game._in_bounds(game.camera.global_position), "cannot escape going %s" % push)
 
+	expect(game.ITEMS.size() == 16, "16 cosmetics")
+	game.owned = game.ITEMS.duplicate()
+	game._press("wear", "SUNGLASSES")
+	game._press("wear", "EYE PATCH")
+	game._press("wear", "WIZARD HAT")
+	expect(game.worn.has("EYE PATCH") and not game.worn.has("SUNGLASSES") and game.worn.has("WIZARD HAT"), "one hat and one pair of eyewear at a time")
+	game.hands[0].visible = true
+	game.hands[0].global_position = game.stand_node.to_global(Vector3(0.55, game.stand_sliders[1].y, 0.0))
+	game.rgb[1] = 0
+	game._check_stand_sliders()
+	expect(game.rgb[1] == 9, "paw on the stand's colour bar changes the colour")
+	expect(game.basket.text.contains("BASKET"), "the store shows your basket")
+
 	# push yourself from the stump through the back door into the city
 	game.player.position = game.STUMP_AT + Vector3(0, game.HIGH + 0.75, 0)
 	await ticks(30)
@@ -205,6 +218,30 @@ func run() -> void:
 	game._teleport(Vector3(10, 1, 10))
 	await ticks(5)
 	expect(game.bots[0].position.x > -game.ARENA and game.in_round, "bots follow you back and the round starts")
+
+	# the beach: walk in, swim and paddle
+	game._press("goto", "beach")
+	await ticks(60)
+	expect(game.area == game.Area.SHORE and game._mode_now() == "CASUAL", "the beach is its own casual map")
+	game.player.position = game.BEACH + Vector3(0, -2.0, 38)
+	game.player.velocity = Vector3.ZERO
+	await ticks(20)
+	expect(game.swimming and game._in_bounds(game.camera.global_position), "deep water means swimming (%s)" % game.player.position)
+	var depth: float = game.player.position.y
+	game.test_hands = [Vector3(-0.3, 0.2, -0.3), Vector3(0.3, 0.2, -0.3)]
+	await ticks(2)
+	for i in 14:
+		game.test_hands[0].y -= 0.05
+		game.test_hands[1].y -= 0.05
+		await ticks(1)
+	expect(game.player.velocity.y > -0.2 or game.player.position.y > depth, "paddling down lifts you (%.2f -> %.2f)" % [depth, game.player.position.y])
+	game.test_hands = []
+	game.player.position = game.BEACH + Vector3(0, 2.0, 80)
+	await ticks(5)
+	expect(game._in_bounds(game.camera.global_position), "no leaving the beach")
+	game._press("goto", "forest")
+	await ticks(60)
+	expect(game.area == game.Area.FOREST, "back to the stump from the beach")
 
 	# a pretend tracked hand
 	var tracker := XRHandTracker.new()

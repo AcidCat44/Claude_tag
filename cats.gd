@@ -113,7 +113,7 @@ static func _part(key: String, data: Dictionary, place: Transform3D, fur: Materi
 			meshes[key] = round
 		node.mesh = meshes[key]
 	node.transform = place * Transform3D(basis, data.pos * SIZE)
-	node.material_override = fur if data.fur else paint(data.color)
+	node.material_override = fur if data.fur and data.color.v > 0.05 else paint(data.color)
 	return node
 
 # a smooth round line through the drawn points

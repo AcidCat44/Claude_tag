@@ -31,6 +31,11 @@ func run() -> void:
 	game._press("colour", "852")
 	views["stand"] = [game.STUMP_AT + Vector3(0, h + 1.5, -1.0), game.STUMP_AT + Vector3(0, h + 0.9, 3.5)]
 	views["computer"] = [game.STUMP_AT + Vector3(0, h + 1.35, -1.9), game.STUMP_AT + Vector3(0, h + 0.9, -4)]
+	views["wardrobe"] = [game.stand_node.global_position + game.stand_node.global_basis.z * 2.2 + Vector3(0, 1.0, 0), game.stand_node.global_position + Vector3(0, 0.95, 0)]
+	views["podium"] = [game.fitting.global_position + Vector3(4.0, 2.2, 0), game.fitting.global_position + Vector3(0, 1.0, 0)]
+	views["plaza"] = [Vector3(-game.ARENA - 3.0, h + 2.0, 0.0), Vector3(-game.ARENA - 30.0, h + 3.0, -6.0)]
+	views["beach"] = [game.BEACH + Vector3(0, 5.0, -25.0), game.BEACH + Vector3(0, 0.0, 30.0)]
+	views["pier"] = [game.BEACH + Vector3(-6.0, 2.5, 18.0), game.BEACH + Vector3(0, 0.5, 44.0)]
 	views["menu"] = [game.MENU_AT + Vector3(0, 1.0, 0.2), game.MENU_AT + Vector3(0, 0.95, -1.1)]
 	views["colour"] = [game.MENU_AT + Vector3(0, 1.0, 0.2), game.MENU_AT + Vector3(0, 0.95, -1.1)]
 	for title in views:
