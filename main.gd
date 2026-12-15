@@ -56,13 +56,14 @@ const WINDOWS := ["Room", "Your Name", "Colour Settings", "Game Modes", "Turning
 const DEV_AT := Vector3(0, 70, 0)
 const DEV_PHRASE := "i am a miner"
 const REPO := "AcidCat44/Claude_tag"
+const DEFAULT_SERVER := "wss://claude-tag-server.onrender.com"
 const TURNS := ["SNAP", "SMOOTH", "OFF"]
 const ITEMS := ["TOP HAT", "PARTY HAT", "CROWN", "WIZARD HAT", "PROPELLER CAP", "HALO", "GLASSES", "SUNGLASSES", "EYE PATCH", "SNORKEL", "BOW TIE", "SCARF", "HEADPHONES", "FLOWER", "CAPE", "BACKPACK"]
 const HATS := ["TOP HAT", "PARTY HAT", "CROWN", "WIZARD HAT", "PROPELLER CAP", "HALO"]
 const EYEWEAR := ["GLASSES", "SUNGLASSES", "EYE PATCH", "SNORKEL"]
 const BEACH := Vector3(0, 0, 300)
 const WATER_Y := -0.35
-const SWIM_PUSH := 2.5
+const SWIM_PUSH := 4.0
 const CODES := [["ORANGE", "852"], ["BLACK", "111"], ["WHITE", "999"], ["PINK", "967"], ["BLUE", "148"], ["GREEN", "274"]]
 const STUMP_AT := Vector3(-ARENA + STUMP + 0.4, 0, 0)    # against the city-side wall
 const BOT_NAMES := ["MITTENS", "MOSS", "BEAN", "BISCUIT", "PEPPER", "SOCKS", "WAFFLES", "PUDDING", "NOODLE"]
@@ -97,6 +98,7 @@ var tint: MeshInstance3D
 var sky: Environment
 var basket: Label3D
 var stand_sliders: Array = []
+var mod_buttons := {}
 var stand_swatch: MeshInstance3D
 var stand_node: Node3D
 var mode := 0
@@ -171,6 +173,8 @@ var my_id := 0
 var host_id := 0
 var remotes := {}             # id -> {root, skin, hands, data, to}
 var sent_at := 0
+var net_note := ""
+var woke := false
 var retry := 0.0             # seconds until we try the server again
 var moderator := false        # the server accepted the mod key
 var developer := false        # typed the developer phrase
@@ -533,14 +537,20 @@ func _update() -> void:
 	updating = true
 	_say("Checking GitHub...")
 	var check := HTTPRequest.new()
-	check.timeout = 20.0
+	check.timeout = 25.0
 	add_child(check)
 	check.request_completed.connect(func(result: int, status: int, _headers, body: PackedByteArray):
 		check.queue_free()
-		_on_latest(result, status, body.get_string_from_utf8()))
-	if check.request("https://api.github.com/repos/%s/releases/latest" % REPO) != OK:
+		if result != HTTPRequest.RESULT_SUCCESS:
+			_finish_update("Could not reach GitHub (error %d). Is Wi-Fi on?" % result)
+		elif status != 200:
+			_finish_update("GitHub said %d. Try again soon." % status)
+		else:
+			_on_latest(result, status, body.get_string_from_utf8()))
+	var asking := check.request("https://api.github.com/repos/%s/releases/latest" % REPO, ["Accept: application/vnd.github+json", "User-Agent: ClaudeTag"])
+	if asking != OK:
 		check.queue_free()
-		_finish_update("Could not connect.")
+		_finish_update("Could not connect (%d)." % asking)
 
 func _finish_update(words: String) -> void:
 	updating = false
@@ -565,20 +575,38 @@ func _on_latest(result: int, status: int, body: String) -> void:
 		return
 	_say("Downloading version %d..." % latest)
 	_apply_settings()
+	var path := ProjectSettings.globalize_path("user://ClaudeTag-update.apk")
+	DirAccess.remove_absolute(path)
 	download = HTTPRequest.new()
 	download.download_file = "user://ClaudeTag-update.apk"
+	download.timeout = 600.0
 	add_child(download)
 	download.request_completed.connect(func(done: int, code: int, _headers, _body):
 		download.queue_free()
-		if done != HTTPRequest.RESULT_SUCCESS or code != 200:
-			_finish_update("Download failed. Try again.")
-		elif OS.shell_open(ProjectSettings.globalize_path("user://ClaudeTag-update.apk")) != OK:
-			_finish_update("Could not open the installer.")
-		else:
-			_finish_update("Allow the install when asked."))
-	if download.request(url) != OK:
+		_downloaded(done, code, url, path))
+	var asking := download.request(url, ["User-Agent: ClaudeTag"])
+	if asking != OK:
 		download.queue_free()
-		_finish_update("Download failed. Try again.")
+		_finish_update("Download failed (%d). Try again." % asking)
+
+# the file is a real APK (they start with "PK"), so open the installer on it
+func _downloaded(done: int, code: int, url: String, path: String) -> void:
+	if done != HTTPRequest.RESULT_SUCCESS or code != 200:
+		_finish_update("Download failed (error %d, HTTP %d). Try again." % [done, code])
+		return
+	var file := FileAccess.open(path, FileAccess.READ)
+	var size := file.get_length() if file else 0
+	var magic := file.get_buffer(2).get_string_from_ascii() if file and size > 2 else ""
+	if size < 1000000 or magic != "PK":
+		_finish_update("The download was not a game file. Try again.")
+		return
+	_say("Downloaded %d MB." % (size / 1000000))
+	if can_quit and OS.shell_open("file://" + path) == OK:
+		_finish_update("Allow the install when asked.\nNothing? Open the Quest browser\nand go to the GitHub releases page.")
+	elif can_quit and OS.shell_open(url) == OK:
+		_finish_update("Opened the download in your browser.\nInstall it from your Downloads.")
+	else:
+		_finish_update("Saved. Could not open the installer.")
 
 # ---------- mouse ----------
 
@@ -1646,7 +1674,9 @@ func _move_player(delta: float) -> void:
 	var push := Vector3.ZERO
 	var stroke := Vector3.ZERO
 	var touching := 0
-	var wet: bool = area == Area.SHORE and head.y < WATER_Y + 0.15
+	# in the water once your head is under; stay in it until you are well clear (treading water)
+	var wet: bool = area == Area.SHORE and head.y < (WATER_Y + 0.6 if swimming else WATER_Y + 0.15)
+	var wading: bool = area == Area.SHORE and not wet and head.y - 0.9 < WATER_Y
 	if wet != swimming:
 		swimming = wet
 		if swimming:
@@ -1694,7 +1724,7 @@ func _move_player(delta: float) -> void:
 			trigger[i] = input.trigger
 		var target := head + offset * reach_scale
 		# paddling: a paw pulled through the water pushes you the other way
-		if swimming and target.y < WATER_Y + 0.1:
+		if (swimming or wading) and target.y < WATER_Y + 0.1:
 			var rel := target - origin.global_position
 			if swim_last[i] != null:
 				stroke += (swim_last[i] as Vector3) - rel
@@ -1739,12 +1769,16 @@ func _move_player(delta: float) -> void:
 			if launch.length() > 1.0:
 				player.velocity = (launch * LAUNCH * (1.3 if super_speed else 1.0) * (1.7 if jump_boost else 1.0)).limit_length(MAX_SPEED * (1.8 if super_speed else 1.0) * (1.5 if jump_boost else 1.0))
 			recent.clear()
-		if swimming:
-			if stroke.length() < 0.5:
+		if swimming or wading:
+			if stroke.length() < 0.6:
 				player.velocity += stroke * SWIM_PUSH
-			player.velocity *= exp(-1.8 * delta)
-			player.velocity.y = move_toward(player.velocity.y, -0.3, 2.0 * delta)
-			player.velocity = player.velocity.limit_length(5.0)
+			player.velocity *= exp(-(1.2 if swimming else 1.6) * delta)
+			if swimming:
+				# floats: sinks very slowly, and a paw sweep up or down moves you up or down
+				player.velocity.y = move_toward(player.velocity.y, -0.15, 1.5 * delta)
+			else:
+				player.velocity.y -= GRAVITY * delta * 0.4
+			player.velocity = player.velocity.limit_length(6.0)
 			recent.clear()
 		elif fly and controllers[1].get_float("trigger") > 0.5:
 			player.velocity = -camera.global_basis.z * 8.0
@@ -2491,6 +2525,8 @@ func _hide_lasers() -> void:
 		pulls[i] = true
 
 func _after_menu() -> void:
+	if not online and not (net and net.socket):
+		_connect()
 	if tutorial_done:
 		_enter_game()
 	else:
@@ -2501,7 +2537,8 @@ func _enter_game() -> void:
 	_show_menu("title")
 	_hide_lasers()
 	_teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
-	_connect()
+	if not online and not (net and net.socket):
+		_connect()
 
 # ---------- music ----------
 
@@ -2541,11 +2578,16 @@ func _address(words: String) -> String:
 	return ""
 
 func _find_server() -> void:
-	if FileAccess.file_exists("res://server.txt"):
-		server_url = _address(FileAccess.get_file_as_string("res://server.txt"))
 	if not can_quit or DisplayServer.get_name() == "headless":
 		return
+	server_url = DEFAULT_SERVER
+	if FileAccess.file_exists("res://server.txt"):
+		var baked := _address(FileAccess.get_file_as_string("res://server.txt"))
+		if baked != "":
+			server_url = baked
+	_wake()
 	var request := HTTPRequest.new()
+	request.timeout = 20.0
 	add_child(request)
 	request.request_completed.connect(func(result: int, status: int, _headers, body: PackedByteArray):
 		request.queue_free()
@@ -2553,14 +2595,35 @@ func _find_server() -> void:
 			var found := _address(body.get_string_from_utf8())
 			if found != "" and found != server_url:
 				server_url = found
+				woke = false
+				_wake()
 				if area != Area.MENU:
 					_connect())
-	request.request("https://raw.githubusercontent.com/%s/main/server.txt" % REPO)
+	request.request("https://raw.githubusercontent.com/%s/main/server.txt" % REPO, ["User-Agent: ClaudeTag"])
+
+# free servers sleep: a plain web request wakes it while you are still in the menu
+func _wake() -> void:
+	if server_url == "" or woke:
+		return
+	woke = true
+	net_note = "Waking the server..."
+	var ping := HTTPRequest.new()
+	ping.timeout = 90.0
+	add_child(ping)
+	ping.request_completed.connect(func(result: int, status: int, _headers, _body):
+		ping.queue_free()
+		if result == HTTPRequest.RESULT_SUCCESS and status == 200:
+			net_note = "Server is awake."
+		else:
+			net_note = "Cannot reach the server\n(error %d, HTTP %d)" % [result, status]
+		_apply_settings())
+	ping.request(server_url.replace("wss://", "https://").replace("ws://", "http://"), ["User-Agent: ClaudeTag"])
 
 func _connect() -> void:
 	_leave_room()
 	if server_url == "" or not net:
 		return
+	net_note = "Connecting..."
 	net.start(server_url, {"t": "join", "room": room_code if private_lobby else "PUBLIC", "code": player_code,
 		"name": player_name, "colour": _code(), "worn": worn})
 
@@ -2568,7 +2631,7 @@ func _room_status() -> String:
 	if server_url == "":
 		return "NO SERVER SET UP YET"
 	if not online:
-		return "CONNECTING..."
+		return "CONNECTING...\n" + net_note
 	var names := PackedStringArray()
 	for id in remotes:
 		names.append("%s %s" % [remotes[id].data.name, remotes[id].data.code])
@@ -2608,6 +2671,7 @@ func _leave_room() -> void:
 
 func _on_dropped(reason: String) -> void:
 	_leave_room()
+	net_note = reason
 	# kicked and banned players stay out; anyone else gets reconnected
 	retry = 0.0 if "kicked" in reason or "banned" in reason or "full" in reason else 8.0
 	_say(reason)
@@ -2617,6 +2681,7 @@ func _on_message(m: Dictionary) -> void:
 	match str(m.get("t", "")):
 		"welcome":
 			online = true
+			net_note = ""
 			my_id = int(m.id)
 			host_id = int(m.host)
 			for peer in m.peers:
@@ -2752,6 +2817,7 @@ func _build_mod_menu() -> void:
 	for i in entries.size():
 		var colour_of := Color(0.55, 0.15, 0.15) if entries[i][1] in ["kick", "ban"] else Color(0.2, 0.25, 0.45)
 		_button(mod_menu, Vector3(-0.48 + (i % 3) * 0.48, 0.55 - (i / 3) * 0.17, 0), entries[i][0], colour_of, "mod", entries[i][1], 0.44)
+		mod_buttons[entries[i][1]] = [buttons.back().node, colour_of]
 
 func _toggle_mods() -> void:
 	mod_menu.visible = developer and not mod_menu.visible
@@ -2769,7 +2835,11 @@ func _mod_text() -> void:
 			["jump", jump_boost], ["rainbow", rainbow], ["frozen", bots_frozen]]:
 		if pair[1]:
 			flags.append(pair[0])
-	mod_status.text = "MOD MENU   on: %s\ngun: %s (trigger to shoot)" % [", ".join(flags) if not flags.is_empty() else "nothing", gun.to_upper() if gun else "none"]
+	var on := {"fly": fly, "speed": super_speed, "gravity": low_gravity, "arms": arm_length > ARM_LENGTH, "jump": jump_boost,
+		"rainbow": rainbow, "freeze": bots_frozen, "kick": gun == "kick", "ban": gun == "ban", "nogun": gun == ""}
+	for key in on:
+		mod_buttons[key][0].material_override = _material(Color(0.1, 0.65, 0.25) if on[key] else mod_buttons[key][1])
+	mod_status.text = "MOD MENU (Y to close)   on: %s\ngun: %s (trigger to shoot)" % [", ".join(flags) if not flags.is_empty() else "nothing", gun.to_upper() if gun else "none"]
 
 func _mod(what: String) -> void:
 	if not developer:

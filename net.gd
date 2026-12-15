@@ -49,5 +49,6 @@ func _process(delta: float) -> void:
 		if data is Dictionary:
 			received.emit(data)
 	if socket and socket.get_ready_state() == WebSocketPeer.STATE_CLOSED:
+		var socket_code := socket.get_close_code()
 		stop()
-		dropped.emit("Disconnected.")
+		dropped.emit("Disconnected (code %d)." % socket_code)
