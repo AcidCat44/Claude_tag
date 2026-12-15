@@ -1,3 +1,5 @@
+![Diagram](banner.png)
+
 # Claude Tag
 An unofficial Claude made Gorilla Tag clone
 
