@@ -1,1 +1,1 @@
-# Paste your server's address on the line below, for example wss://claude-tag-server.onrender.com
+wss://claude.ai/code/session_01Rjdama3S7bpZzde1jEspFr
