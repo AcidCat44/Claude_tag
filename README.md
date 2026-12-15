@@ -1,8 +1,13 @@
-![Diagram](banner.png)
+<img src="banner.png" width="500" height="500">
+
+
+
+
 
 # Claude Tag
 An unofficial Claude made Gorilla Tag clone
-![Diagram](gameicon.png)
+
+<img src="gameicon.png" width="300" height="300">
 
 ## Requirements:
 * Quest Headset
