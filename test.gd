@@ -30,22 +30,21 @@ func run() -> void:
 	expect(game.area == game.Area.MENU and game.track == "menu", "starts in the main menu with its song")
 	game.vessel_done = false
 	game.tutorial_done = false
-	game._press("menu_play", null)
+	game._press("menu_vessel", null)
 	await ticks(3)
-	expect(game.track == "vessel" and game.menu_panels.name.visible, "new players make a vessel")
+	expect(game.track == "vessel" and game.menu_panels.name.visible, "the vessel button opens vessel creation")
 	game.player_name = ""
 	for letter in "ACID":
 		game._press("vletter", letter)
 	game._press("vnext", "colour")
-	game.set_physics_process(false)
-	game.hands[0].visible = true
-	game.hands[0].global_position = game.menu_panels.colour.to_global(Vector3(0.42, game.sliders[1].y, -1.07))
-	game._check_sliders()
-	expect(game.rgb[1] == 9, "sliding a paw changes the colour")
-	game.set_physics_process(true)
+	game._slide(0, 1, 0.42)
+	expect(game.rgb[1] == 9, "sliding the laser changes the colour")
 	game._press("vnext", "done")
 	await ticks(5)
-	expect(game.vessel_done and game.area == game.Area.SKY_ROOM and game.player_name == "ACID", "then comes the tutorial")
+	expect(game.vessel_done and game.area == game.Area.MENU and game.menu_panels.title.visible and game.player_name == "ACID", "done goes back to the title")
+	game._press("menu_play", null)
+	await ticks(5)
+	expect(game.area == game.Area.SKY_ROOM, "PLAY goes straight to the tutorial")
 	game._teleport(game.SKY + Vector3(0, 0.75, 8))
 	game.tutorial_done = false
 	await ticks(60)
@@ -312,7 +311,7 @@ func run() -> void:
 		if game.remotes.size() == 1:
 			break
 	expect(game.online and game.remotes.size() == 1 and game._active() == 0, "a real player appears and bots step aside")
-	friend.send({"t": "state", "p": [10, 1.5, 10, 0, 9.8, 1, 10, 10.2, 1, 10]})
+	friend.send({"t": "state", "p": [10, 1.5, 10, 0, 9.8, 1, 10, 0, 0, 0, 1, 10.2, 1, 10, 0, 0, 0, 1]})
 	await pause(1.0)
 	var pal: Dictionary = game.remotes.values()[0]
 	expect(pal.root.position.distance_to(Vector3(10, 0.76, 10)) < 0.5, "their movements show up")

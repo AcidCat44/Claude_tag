@@ -22,7 +22,7 @@ server.stdout.once('data', async () => {
   const welcome = await b.next('welcome');
   assert.equal(welcome.peers[0].name, 'A');
   const joined = await a.next('join');
-  a.send({ t: 'state', p: [1, 2, 3, 0, 0, 0, 0, 0, 0, 0] });
+  a.send({ t: 'state', p: [1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] });
   assert.equal((await b.next('state')).p[1], 2);
   b.send({ t: 'kick', id: welcome.peers[0].id });          // not a moderator: ignored
   a.send({ t: 'modkey', key: 'secretkey123' });

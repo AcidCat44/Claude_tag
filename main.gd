@@ -7,7 +7,10 @@ const ARM_LENGTH := 1.4
 const HAND_RADIUS := 0.08
 const MAX_SPEED := 7.5
 const LAUNCH := 1.15
-const BOT_SPEED := 2.4
+const BOT_CHASE := 4.8
+const BOT_FLEE := 4.3
+const BOT_CLIMB := 3.6
+const BOT_JUMP := 8.5
 const ARENA := 36.0
 const CITY_LONG := 34.0
 const CITY_HALF := 16.0
@@ -41,6 +44,7 @@ void fragment() {
 	ROUGHNESS = 1.0;
 }
 """
+const Cats = preload("res://cats.gd")
 const INFECTED := Color(1.0, 0.25, 0.05)
 const COLOURS: Array[Color] = [Color(0.85, 0.47, 0.34), Color(0.9, 0.15, 0.15), Color(0.95, 0.8, 0.15),
 	Color(0.2, 0.75, 0.3), Color(0.15, 0.45, 0.9), Color(0.6, 0.3, 0.85), Color(0.95, 0.95, 0.95), Color(0.12, 0.12, 0.12)]
@@ -75,6 +79,9 @@ var centred := false
 var bots: Array[Node3D] = []
 var bot_skins: Array[StandardMaterial3D] = []
 var bot_it: Array[bool] = []
+var brains: Array[Dictionary] = []      # how each bot is moving
+var my_speed := Vector3.ZERO
+var my_last := Vector3.ZERO
 var player_it := false
 var mode := 0
 var cooldown := 0.0
@@ -88,7 +95,7 @@ var wander := 0.0
 var trunks: Array = []          # [position, radius], so bots walk round trees
 
 var player_name := "PLAYER"
-var rgb := [8, 5, 3]        # each 0-9, like a colour code
+var rgb := [6, 1, 0]        # each 0-9, like a colour code
 var channel := 0
 var turn_mode := 0
 var use_hands := true
@@ -130,6 +137,13 @@ var tracks := {}
 var track := ""
 var vessel_done := false
 var menu_panels := {}
+var menu_board: Node3D        # every menu panel hangs off this
+var menu_placed := false
+var aims: Array[XRController3D] = []
+var beams: Array[Node3D] = []
+var dots: Array[Node3D] = []
+var pulls := [true, true]     # trigger state last frame, for the laser
+var hovered := [null, null]
 var sliders: Array = []
 var swatch: MeshInstance3D
 var menu_name: Label3D
@@ -141,6 +155,7 @@ var my_id := 0
 var host_id := 0
 var remotes := {}             # id -> {root, skin, hands, data, to}
 var sent_at := 0
+var retry := 0.0             # seconds until we try the server again
 var moderator := false        # the server accepted the mod key
 var developer := false        # typed the developer phrase
 var mod_menu: Node3D
@@ -170,7 +185,7 @@ func _ready() -> void:
 	_load_settings()
 	if FileAccess.file_exists("res://version.txt"):
 		version = int(FileAccess.get_file_as_string("res://version.txt").strip_edges())
-	skin = _textured(StandardMaterial3D.new(), "fur", 2.5, false)
+	skin = Cats.fur_material(_my_colour())
 	_make_sounds()
 	build_root = self
 	music = AudioStreamPlayer.new()
@@ -342,10 +357,8 @@ func _press(action: String, value: Variant) -> void:
 			tutorial_done = true
 			_enter_game()
 		"menu_play":
-			if vessel_done:
-				_after_menu()
-			else:
-				_show_menu("name")
+			_ensure_name()
+			_after_menu()
 		"menu_vessel":
 			_show_menu("name")
 		"vletter":
@@ -354,13 +367,14 @@ func _press(action: String, value: Variant) -> void:
 		"vdelete":
 			player_name = player_name.left(-1)
 		"vnext":
+			_ensure_name()
 			if value == "colour":
-				if player_name.strip_edges() == "":
-					player_name = "PLAYER"
 				_show_menu("colour")
 			else:
 				vessel_done = true
-				_after_menu()
+				_show_menu("title")
+		"vback":
+			_show_menu("title")
 		"mod":
 			_mod(value)
 		"dev_exit":
@@ -1200,17 +1214,37 @@ func _build_player() -> void:
 		hand.top_level = true
 		hand.visible = false
 		hands.append(hand)
+		var aim := XRController3D.new()
+		aim.tracker = tracker
+		aim.pose = "aim"
+		origin.add_child(aim)
+		aims.append(aim)
+		var line := BoxMesh.new()
+		line.size = Vector3(0.006, 0.006, 1.0)
+		var beam := _mesh(line, _glow(Color(1.0, 0.25, 0.3)), Vector3.ZERO, self)
+		beam.visible = false
+		beams.append(beam)
+		var point := SphereMesh.new()
+		point.radius = 0.014
+		point.height = 0.028
+		var dot := _mesh(point, _glow(Color(1.0, 0.85, 0.85)), Vector3.ZERO, self)
+		dot.visible = false
+		dots.append(dot)
 
 func _physics_process(delta: float) -> void:
 	if not centred and camera.position.y > 0.2:
 		# start in the middle of the stump wherever you stand in your room
 		player.position -= Vector3(camera.position.x, 0, camera.position.z)
 		centred = true
-	_turning(delta)
-	_move_player(delta)
+	if area == Area.MENU and test_hands.is_empty():
+		_menu_frame()
+	else:
+		chest.visible = true
+		_turning(delta)
+		_move_player(delta)
+		_check_buttons()
+		_check_mouse()
 	_change_area()
-	_check_buttons()
-	_check_mouse()
 	_sync_bots()
 	_move_bots(delta)
 	_check_tags(delta)
@@ -1428,27 +1462,7 @@ func _stretched(radius: float, material: Material, pos: Vector3, parent: Node, s
 	_ball(radius, material, pos, parent).scale = stretch
 
 func _paw(material: Material, index: int) -> Node3D:
-	var root := Node3D.new()
-	var magenta := _material(Color(0.82, 0.05, 0.78))
-	_ball(HAND_RADIUS, material, Vector3.ZERO, root)
-	_stretched(0.042, magenta, Vector3(0, -0.062, 0.005), root, Vector3(1.0, 0.55, 1.0))
-	var thumb := 1.0 if index == 2 else -1.0      # thumbs point inwards
-	var toes := []
-	# [where it joins the palm, which way it points]
-	var layout := [[Vector3(-0.042, 0, -0.055), -0.12], [Vector3(0.042, 0, -0.055), 0.12], [Vector3(thumb * 0.065, 0, 0.005), thumb * 1.2]]
-	for spot in layout:
-		var toe := Node3D.new()
-		toe.position = spot[0]
-		root.add_child(toe)
-		var tilt := Node3D.new()
-		tilt.rotation.y = -spot[1]
-		toe.add_child(tilt)
-		_stretched(0.033, material, Vector3(0, 0, -0.033), tilt, Vector3(1.0, 0.85, 1.6))
-		_stretched(0.016, magenta, Vector3(0, -0.027, -0.043), tilt, Vector3(1.0, 0.5, 1.2))
-		toes.append(toe)
-	root.set_meta("toes", toes)
-	root.set_meta("index", 1 if index == 2 else 0)   # the finger by the thumb
-	return root
+	return Cats.paw(material, index == 2)
 
 func _cone(bottom: float, top: float, height: float, material: Material, pos: Vector3, parent: Node) -> MeshInstance3D:
 	var mesh := CylinderMesh.new()
@@ -1513,26 +1527,13 @@ func _dress(cat: Node3D, items: Array) -> void:
 			gear.add_child(_item(title))
 
 func _critter(material: Material) -> Node3D:
-	var root := Node3D.new()
-	var white := _material(Color(0.96, 0.96, 0.96))
-	var black := _material(Color(0.03, 0.03, 0.03))
-	_cone(0.17, 0.17, 0.46, material, Vector3(0, 0.3, 0), root)
-	_ball(0.25, material, Vector3(0, 0.74, 0.02), root)
-	for side in [-1.0, 1.0]:
-		var ear := _cone(0.13, 0.0, 0.3, material, Vector3(side * 0.19, 0.95, 0.0), root)
-		ear.rotation.z = -side * 0.55
-		_stretched(0.068, white, Vector3(side * 0.095, 0.79, 0.24), root, Vector3(1.0, 1.1, 0.4))
-		_stretched(0.038, black, Vector3(side * 0.095, 0.79, 0.268), root, Vector3(1.0, 1.1, 0.4))
-		# half of the mouth: together they make a sideways 3
-		for k in 11:
-			var a := PI + PI * k / 10.0
-			var x: float = side * 0.036 + cos(a) * 0.036
-			var y := 0.685 + sin(a) * 0.038
-			var z := 0.022 + sqrt(0.0625 - x * x - (y - 0.74) * (y - 0.74))
-			_ball(0.01, black, Vector3(x, y, z), root)
-		var paw := _paw(material, 2 if side < 0 else 0)
-		paw.name = "PawL" if side < 0 else "PawR"
-		paw.position = Vector3(side * 0.27, 0.27, 0.07)
+	var root := Cats.body(material)
+	# cats face +Z, so their left is +X and their paws are turned round
+	for left in [true, false]:
+		var paw := _paw(material, 2 if left else 0)
+		paw.name = "PawL" if left else "PawR"
+		paw.position = Vector3(0.3 if left else -0.3, 0.24, 0.1)
+		paw.rotation.y = PI
 		root.add_child(paw)
 	var tag := _text("", Vector3(0, 1.4, 0), root, 0.003)
 	tag.name = "Tag"
@@ -1550,18 +1551,19 @@ func _build_bots() -> void:
 func _sync_bots() -> void:
 	while bots.size() > bot_count:
 		bots.pop_back().queue_free()
+		brains.pop_back()
 		bot_skins.pop_back()
 		bot_it.pop_back()
 	for n in mini(2, bot_count - bots.size()):
 		var i := bots.size()
-		var material := _textured(StandardMaterial3D.new(), "fur", 2.5, false)
-		material.albedo_color = COLOURS[(i + 2) % COLOURS.size()]
+		var material := Cats.fur_material(COLOURS[(i + 2) % COLOURS.size()])
 		var bot := _critter(material)
 		bot.get_node("Tag").text = BOT_NAMES[i % BOT_NAMES.size()] + (str(i / BOT_NAMES.size() + 1) if i >= BOT_NAMES.size() else "")
 		add_child(bot)
 		bots.append(bot)
 		bot_skins.append(material)
 		bot_it.append(false)
+		brains.append({})
 		_place_bot(i)
 
 func _place_bot(i: int) -> void:
@@ -1570,6 +1572,8 @@ func _place_bot(i: int) -> void:
 	if area == Area.CITY:
 		bots[i].position = Vector3(-ARENA - 6.0 - (i % 3) * 5.0, HIGH, ((i / 3) % 3 - 1) * 5.0 + 1.5)
 	bots[i].visible = area == Area.FOREST or area == Area.CITY
+	brains[i] = {"fall": 0.0, "ground": true, "climb": false, "stuck": 0.0, "side": 1.0 if i % 2 == 0 else -1.0,
+		"turn": 0.0, "step": float(i), "speed": randf_range(0.92, 1.08), "think": 0.0, "away": Vector3.ZERO}
 
 func _reset_round() -> void:
 	in_round = false
@@ -1614,55 +1618,193 @@ func _outside(pos: Vector3) -> bool:
 
 func _move_bots(delta: float) -> void:
 	wander += delta
-	var me := camera.global_position
+	var me := camera.global_position + Vector3.DOWN * 0.9      # about where your feet are
+	var shift := (me - my_last) / maxf(delta, 0.001)
+	my_speed = my_speed.lerp(shift if shift.length() < 15.0 else Vector3.ZERO, 0.15)
+	my_last = me
+	var space := get_world_3d().direct_space_state
 	for i in _active():
 		var bot := bots[i]
+		var brain := brains[i]
+		var goal := Vector3.ZERO        # something to reach
+		var has_goal := false
 		var dir := Vector3.ZERO
+		var speed := 1.6
 		var playing: bool = in_round and _mode_now() != "CASUAL" and result_time <= 0.0
 		if playing and bot_it[i]:
-			if cooldown > 0:
-				continue
-			# chase the closest one who is not it
+			# chase the closest one who is not it, aiming where they are going
 			var best := 1000.0
-			if not player_it and _outside(me):
+			if not player_it and _outside(camera.global_position):
 				best = bot.position.distance_to(me)
-				dir = me - bot.position
+				goal = me + my_speed * clampf(best / 10.0, 0.0, 0.5)
+				has_goal = true
 			for j in _active():
 				if not bot_it[j] and bot.position.distance_to(bots[j].position) < best:
 					best = bot.position.distance_to(bots[j].position)
-					dir = bots[j].position - bot.position
+					goal = bots[j].position
+					has_goal = true
+			if has_goal:
+				dir = goal - bot.position
+				speed = BOT_CHASE
+			if cooldown > 0:
+				dir = Vector3.ZERO
+				has_goal = false
 		elif playing:
+			var threats: Array[Vector3] = []
 			for j in _active() + 1:
 				var chaser_is_it: bool = player_it if j == _active() else bot_it[j]
 				var chaser: Vector3 = me if j == _active() else bots[j].position
-				var gap := bot.position - chaser
-				gap.y = 0
-				if chaser_is_it and gap.length() < 8.0:
-					dir += gap.normalized() * (8.0 - gap.length())
-		if dir.length() < 0.1:
-			dir = Vector3(sin(wander * 0.3 + i * 2.0), 0, cos(wander * 0.23 + i)) * 0.5
-		dir.y = 0
-		var pos := bot.position + dir.limit_length(1.0) * BOT_SPEED * delta
-		if area == Area.CITY:
-			pos.x = clampf(pos.x, -ARENA - 20.0, -ARENA - 2.0)
-			pos.z = clampf(pos.z, -9.0, 9.0)
-			var fountain := Vector3(-ARENA - 11.0, HIGH, 0)
-			if pos.distance_to(fountain) < 3.0:
-				pos = fountain + (pos - fountain).normalized() * 3.0
+				if chaser_is_it and bot.position.distance_to(chaser) < 11.0:
+					threats.append(chaser)
+			if not threats.is_empty():
+				brain.think -= delta
+				if brain.think <= 0.0:
+					brain.think = randf_range(0.2, 0.4)
+					brain.away = _escape(bot.position, threats, space)
+				dir = brain.away
+				speed = BOT_FLEE
+				# someone on top of you: hop
+				if brain.ground and bot.position.distance_to(threats[0]) < 1.6 and randf() < delta * 3.0:
+					brain.fall = BOT_JUMP * 0.7
+					brain.ground = false
+		if dir == Vector3.ZERO and not (playing and bot_it[i]):
+			dir = Vector3(sin(wander * 0.3 + i * 2.0), 0, cos(wander * 0.23 + i))
+		_step_bot(bot, brain, dir, speed * brain.speed, goal, has_goal, delta, space)
+		_swing(bot, brain, delta)
+
+func _ray(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3) -> Dictionary:
+	return space.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, 1))
+
+# the most open way that leads away from everyone chasing
+func _escape(from: Vector3, threats: Array[Vector3], space: PhysicsDirectSpaceState3D) -> Vector3:
+	var best := Vector3.ZERO
+	var best_score := -1e9
+	var eye := from + Vector3.UP * 0.5
+	for k in 12:
+		var a := k * TAU / 12.0 + randf() * 0.2
+		var way := Vector3(sin(a), 0, cos(a))
+		var hit := _ray(space, eye, eye + way * 7.0)
+		var room := 7.0 if hit.is_empty() else eye.distance_to(hit.position)
+		var there := from + way * minf(room, 4.0)
+		var score := room * 0.7
+		for threat in threats:
+			score += minf(there.distance_to(threat), 12.0) * (2.0 if threat == threats[0] else 1.0)
+		if score > best_score:
+			best_score = score
+			best = way
+	return best
+
+# walk, climb, jump and fall, like a player can
+func _step_bot(bot: Node3D, brain: Dictionary, dir: Vector3, speed: float, goal: Vector3, has_goal: bool, delta: float, space: PhysicsDirectSpaceState3D) -> void:
+	var pos := bot.position
+	var flat := Vector3(dir.x, 0, dir.z)
+	var near := flat.length()
+	flat = flat.normalized()
+	if brain.turn > 0.0:        # getting round whatever it was stuck on
+		brain.turn -= delta
+		flat = flat.rotated(Vector3.UP, brain.side * 1.4)
+	var above: float = goal.y - pos.y if has_goal else 0.0
+
+	brain.climb = false
+	var move := flat * speed * delta
+	if has_goal and near < 0.25:
+		move = Vector3.ZERO
+	if move != Vector3.ZERO:
+		var chest_at := pos + Vector3.UP * 0.45
+		var wall := _ray(space, chest_at, chest_at + flat * (move.length() + 0.35))
+		if not wall.is_empty():
+			# climb it if that helps, otherwise slide along it
+			var normal: Vector3 = wall.normal
+			brain.climb = above > -0.5 and brain.turn <= 0.0 and pos.y < _floor_height() + CEILING - 2.0
+			move = move.slide(Vector3(normal.x, 0, normal.z).normalized())
+			if brain.climb:
+				move *= 0.2
+
+	if brain.climb:
+		brain.fall = BOT_CLIMB
+		brain.ground = false
+	else:
+		brain.fall = maxf(brain.fall - GRAVITY * delta, -14.0)
+		# leap at anyone who is higher up
+		if brain.ground and above > 0.5 and near < 5.0:
+			brain.fall = minf(sqrt(2.0 * GRAVITY * (above + 0.4)), BOT_JUMP)
+			brain.ground = false
+	pos += move
+	var rise: float = brain.fall * delta
+	if rise > 0.0:
+		var head := pos + Vector3.UP * 0.9
+		if _ray(space, head, head + Vector3.UP * rise).is_empty():
+			pos.y += rise
 		else:
-			pos.x = clampf(pos.x, -ARENA + 1.5, ARENA - 1.5)
-			pos.z = clampf(pos.z, -ARENA + 1.5, ARENA - 1.5)
-			for trunk in trunks:
-				var from: Vector3 = pos - trunk[0]
-				var room: float = trunk[1] + 0.4
-				if from.length() < room:
-					pos = trunk[0] + from.normalized() * room
-			var from_stump := pos - STUMP_AT
-			if from_stump.length() < SAFE + 0.8:
-				pos = STUMP_AT + from_stump.normalized() * (SAFE + 0.8)
-				pos.x = maxf(pos.x, -ARENA + 1.5)
-		bot.position = pos
-		bot.rotation.y = atan2(dir.x, dir.z)
+			brain.fall = 0.0
+		brain.ground = false
+	else:
+		var under := _ray(space, pos + Vector3.UP * 0.4, pos + Vector3.UP * (rise - 0.06))
+		if under.is_empty():
+			pos.y += rise
+			brain.ground = false
+		else:
+			pos.y = under.position.y
+			brain.fall = 0.0
+			brain.ground = true
+
+	# keep to the map, and out of the safe stump
+	var floor_at := _floor_height()
+	if area == Area.CITY:
+		pos.x = clampf(pos.x, -ARENA - CITY_LONG + 1.0, -ARENA - 1.0)
+		pos.z = clampf(pos.z, -CITY_HALF + 1.0, CITY_HALF - 1.0)
+	else:
+		pos.x = clampf(pos.x, -ARENA + 1.2, ARENA - 1.2)
+		pos.z = clampf(pos.z, -ARENA + 1.2, ARENA - 1.2)
+		var from_stump := Vector2(pos.x - STUMP_AT.x, pos.z)
+		if from_stump.length() < SAFE + 0.5 and pos.y < HIGH + 3.5:
+			var out := from_stump.normalized() * (SAFE + 0.5)
+			pos.x = maxf(STUMP_AT.x + out.x, -ARENA + 1.2)
+			pos.z = out.y
+	if pos.y < floor_at:
+		pos.y = floor_at
+		brain.fall = 0.0
+		brain.ground = true
+
+	# not getting anywhere? try going round
+	var moved := Vector2(pos.x - bot.position.x, pos.z - bot.position.z).length()
+	if not brain.climb and flat != Vector3.ZERO and moved < speed * delta * 0.3:
+		brain.stuck += delta
+		if brain.stuck > 0.5:
+			brain.stuck = 0.0
+			brain.turn = randf_range(0.5, 1.0)
+			brain.side = -brain.side if randf() < 0.3 else brain.side
+	else:
+		brain.stuck = 0.0
+	bot.position = pos
+	if flat != Vector3.ZERO:
+		bot.rotation.y = lerp_angle(bot.rotation.y, atan2(flat.x, flat.z), minf(delta * 10.0, 1.0))
+	brain.step += moved * 3.2 + (delta * 7.0 if brain.climb else 0.0)
+
+func _floor_height() -> float:
+	return HIGH if area == Area.CITY else 0.0
+
+# run on all fours, reach up to climb, spread out in the air
+func _swing(bot: Node3D, brain: Dictionary, delta: float) -> void:
+	for k in 2:
+		var name := "PawL" if k == 0 else "PawR"
+		var paw: Node3D = bot.get_node(name)
+		var side := 0.3 if k == 0 else -0.3
+		var phase: float = brain.step + k * PI
+		var to := Vector3(side, 0.24, 0.1)
+		var tip := 0.0
+		if brain.climb:
+			to = Vector3(side, 0.7 + sin(phase) * 0.28, 0.3)
+			tip = -1.2
+		elif not brain.ground:
+			to = Vector3(side * 1.35, 0.6, 0.2)
+			tip = -0.5
+		elif fposmod(brain.step, TAU) > 0.001 and brain.stuck == 0.0:
+			to = Vector3(side, 0.14 + maxf(cos(phase), 0.0) * 0.2, 0.1 + sin(phase) * 0.3)
+			tip = -maxf(cos(phase), 0.0) * 0.6
+		var blend := minf(delta * 16.0, 1.0)
+		paw.position = paw.position.lerp(to, blend)
+		paw.rotation = Vector3(lerp_angle(paw.rotation.x, tip, blend), PI, 0)
 
 func _tagged() -> void:
 	_play("tag", camera.global_position)
@@ -1760,15 +1902,40 @@ func _menu_panel(title: String, parent: Node) -> Node3D:
 	menu_panels[title] = panel
 	return panel
 
+func _ensure_name() -> void:
+	player_name = player_name.strip_edges()
+	if player_name == "" or player_name == "PLAYER":
+		player_name = "KITTEN%d" % randi_range(10, 99)
+
+# unlit and untouched by fog, so it looks the same in the dark
+func _glow(c: Color) -> StandardMaterial3D:
+	var key := [c, "glow"]
+	if not materials.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = c
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.disable_fog = true
+		materials[key] = m
+	return materials[key]
+
 func _build_menu() -> void:
 	var room := Node3D.new()
 	room.position = MENU_AT
 	add_child(room)
 	build_root = room
-	_block(Vector3(0, -0.5, 0), Vector3(5, 1, 5), Color(0.2, 0.18, 0.3), 0.0, "rock")
-	for side in [-1.0, 1.0]:
-		_barrier(Vector3(side * 3.0, 2, 0), Vector3(1, 5, 7))
-		_barrier(Vector3(0, 2, side * 3.0), Vector3(7, 5, 1))
+	# darkness all around
+	var dark := SphereMesh.new()
+	dark.radius = 9.0
+	dark.height = 18.0
+	var black := StandardMaterial3D.new()
+	black.albedo_color = Color(0.012, 0.01, 0.02)
+	black.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	black.cull_mode = BaseMaterial3D.CULL_FRONT
+	black.disable_fog = true
+	_mesh(dark, black, Vector3.UP, room)
+	menu_board = Node3D.new()
+	room.add_child(menu_board)
+	room = menu_board
 	var title := _menu_panel("title", room)
 	_panel_text("Claude", Vector3(-0.2, 1.2, -1.09), title, 0.0085, Color(1.0, 0.52, 0.32))
 	_panel_text("Tag", Vector3(0.44, 1.2, -1.09), title, 0.0085, Color(0.82, 0.02, 1.0))
@@ -1805,7 +1972,10 @@ func _build_menu() -> void:
 		knob.size = Vector3(0.1, 0.13, 0.04)
 		handle.mesh = knob
 		sliders.append({"handle": handle, "y": y})
-	_button(colouring, Vector3(0.68, 0.5, -1.06), "Next", Color(0.45, 0.45, 0.62), "vnext", "done", 0.26)
+	_button(colouring, Vector3(0.68, 0.5, -1.06), "Done", Color(0.45, 0.45, 0.62), "vnext", "done", 0.26)
+	_button(naming, Vector3(-0.68, 0.45, -1.06), "Back", Color(0.45, 0.45, 0.62), "vback", null, 0.26)
+	_button(colouring, Vector3(-0.68, 0.5, -1.06), "Back", Color(0.45, 0.45, 0.62), "vback", null, 0.26)
+	_unlit(menu_board)
 	build_root = self
 	_show_menu("title")
 
@@ -1813,30 +1983,121 @@ func _show_menu(which: String) -> void:
 	for title in menu_panels:
 		menu_panels[title].visible = title == which
 
-# slide a paw along a colour bar
-func _check_sliders() -> void:
-	if not menu_panels.colour.visible:
-		return
+# the menu looks the same whatever the lights outside are doing
+func _unlit(node: Node) -> void:
+	var mesh := node as MeshInstance3D
+	if mesh and mesh.material_override is StandardMaterial3D:
+		mesh.material_override = _glow(mesh.material_override.albedo_color)
+	var label := node as Label3D
+	if label:
+		label.render_priority = 1
+	for child in node.get_children():
+		_unlit(child)
+
+# hang the panel in front of wherever you are looking when the headset wakes up
+func _place_menu() -> void:
+	var ahead := -camera.global_basis.z
+	var turn := Basis(Vector3.UP, atan2(-ahead.x, -ahead.z))
+	menu_board.global_transform = Transform3D(turn, camera.global_position + turn * Vector3(0, -1.0, -0.35))
+
+# one frame of the main menu: you stand still and point
+func _menu_frame() -> void:
+	if not menu_placed and camera.position.y > 0.2:
+		menu_placed = true
+		_place_menu()
+	player.velocity = Vector3.ZERO
+	chest.visible = false
 	for i in 2:
-		if not hands[i].visible:
+		var input := _hand_input(i)
+		hands[i].visible = not input.is_empty()
+		if input.is_empty():
+			_laser(i, Vector3.ZERO, Vector3.ZERO, false)
 			continue
-		var at: Vector3 = menu_panels.colour.to_local(hands[i].global_position)
-		for k in 3:
-			if absf(at.y - sliders[k].y) < 0.09 and at.x > -0.3 and at.x < 0.52 and absf(at.z + 1.07) < 0.15:
-				var value := clampi(roundi((at.x + 0.2) / 0.62 * 9.0), 0, 9)
-				if value != rgb[k]:
-					rgb[k] = value
-					_buzz(i, 0.3, 0.02)
-					_apply_settings()
+		hands[i].global_position = input.pos
+		hands[i].global_basis = input.basis
+		_curl(hands[i], input.trigger, input.grip)
+		var pointer: Node3D = aims[i] if not hand_mode[i] and aims[i].get_has_tracking_data() else hands[i]
+		_laser(i, pointer.global_position, -pointer.global_basis.z.normalized(), input.trigger > 0.6)
+
+# where a ray meets the flat face at depth z of something, or nothing
+func _meet(node: Node3D, from: Vector3, way: Vector3, z: float) -> Dictionary:
+	var start := node.to_local(from)
+	var step := node.global_basis.inverse() * way
+	if absf(step.z) < 0.001:
+		return {}
+	var t := (z - start.z) / step.z
+	if t <= 0.0:
+		return {}
+	return {"t": t, "at": start + step * t}
+
+# point a hand's laser; squeezing the trigger presses what it is on
+func _laser(i: int, from: Vector3, way: Vector3, pulled: bool) -> void:
+	var on = null
+	var length := 3.0
+	if way != Vector3.ZERO:
+		for b in buttons:
+			var node: Node3D = b.node
+			if not menu_board.is_ancestor_of(node) or not node.is_visible_in_tree():
+				continue
+			var hit := _meet(node, from, way, b.half.z)
+			if not hit.is_empty() and hit.t < length and absf(hit.at.x) < b.half.x and absf(hit.at.y) < b.half.y:
+				on = b
+				length = hit.t
+		var colouring: Node3D = menu_panels.colour
+		if on == null and colouring.visible:
+			var hit := _meet(colouring, from, way, -1.07)
+			if not hit.is_empty() and hit.at.x > -0.32 and hit.at.x < 0.54:
+				for k in 3:
+					if absf(hit.at.y - sliders[k].y) < 0.1:
+						length = hit.t
+						if pulled:
+							_slide(i, k, hit.at.x)
+		if on == null and length == 3.0:
+			var hit := _meet(menu_board, from, way, -1.1)
+			if not hit.is_empty() and hit.t < length:
+				length = hit.t
+	if hovered[i] != null and hovered[i] != on:
+		hovered[i].node.scale = Vector3.ONE
+	hovered[i] = on
+	beams[i].visible = way != Vector3.ZERO
+	dots[i].visible = beams[i].visible
+	if beams[i].visible:
+		var up := Vector3.RIGHT if absf(way.dot(Vector3.UP)) > 0.99 else Vector3.UP
+		beams[i].global_transform = Transform3D(Basis.looking_at(way, up), from + way * length / 2.0)
+		beams[i].scale = Vector3(1, 1, length)
+		dots[i].global_position = from + way * length
+	if on != null:
+		on.node.scale = Vector3.ONE * 1.12
+		if pulled and not pulls[i]:
+			on.node.scale = Vector3.ONE
+			_press(on.action, on.value)
+			_play("click", dots[i].global_position)
+			_buzz(i, 0.5, 0.04)
+	pulls[i] = pulled
+
+func _slide(hand: int, k: int, x: float) -> void:
+	var value := clampi(roundi((x + 0.2) / 0.62 * 9.0), 0, 9)
+	if value != rgb[k]:
+		rgb[k] = value
+		_buzz(hand, 0.3, 0.02)
+		_apply_settings()
+
+func _hide_lasers() -> void:
+	for i in 2:
+		beams[i].visible = false
+		dots[i].visible = false
+		pulls[i] = true
 
 func _after_menu() -> void:
 	if tutorial_done:
 		_enter_game()
 	else:
+		_hide_lasers()
 		_teleport(SKY + Vector3(0, 0.75, 8))
 
 func _enter_game() -> void:
 	_show_menu("title")
+	_hide_lasers()
 	_teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
 	_connect()
 
@@ -1912,7 +2173,7 @@ func _room_status() -> String:
 func _add_remote(data: Dictionary) -> void:
 	var id := int(data.get("id", 0))
 	if not remotes.has(id):
-		var material := _textured(StandardMaterial3D.new(), "fur", 2.5, false)
+		var material := Cats.fur_material(Color.WHITE)
 		var root := _critter(material)
 		add_child(root)
 		root.get_node("PawL").top_level = true
@@ -1943,6 +2204,8 @@ func _leave_room() -> void:
 
 func _on_dropped(reason: String) -> void:
 	_leave_room()
+	# kicked and banned players stay out; anyone else gets reconnected
+	retry = 0.0 if "kicked" in reason or "banned" in reason or "full" in reason else 8.0
 	_say(reason)
 	_apply_settings()
 
@@ -1980,24 +2243,34 @@ func _online(delta: float) -> void:
 	for id in remotes:
 		var other: Dictionary = remotes[id]
 		var p: Array = other.to
-		if p.size() != 10:
+		if p.size() != 18:
 			continue
 		var blend := minf(delta * 14.0, 1.0)
 		var root: Node3D = other.root
 		root.position = root.position.lerp(Vector3(p[0], p[1] - 0.74, p[2]), blend)
 		root.rotation.y = lerp_angle(root.rotation.y, p[3], blend)
-		var left: Node3D = root.get_node("PawL")
-		var right: Node3D = root.get_node("PawR")
-		left.global_position = left.global_position.lerp(Vector3(p[4], p[5], p[6]), blend)
-		right.global_position = right.global_position.lerp(Vector3(p[7], p[8], p[9]), blend)
+		for k in 2:
+			var paw: Node3D = root.get_node("PawL" if k == 0 else "PawR")
+			var at := 4 + k * 7
+			paw.global_position = paw.global_position.lerp(Vector3(p[at], p[at + 1], p[at + 2]), blend)
+			var to := Quaternion(p[at + 3], p[at + 4], p[at + 5], p[at + 6]).normalized()
+			paw.global_basis = Basis(paw.global_basis.get_rotation_quaternion().slerp(to, blend))
+	# lost the connection without being removed: try again
+	if retry > 0.0:
+		retry -= delta
+		if retry <= 0.0 and area != Area.MENU and not online:
+			_connect()
 	# about 15 updates a second in real time; the server drops floods
 	if online and Time.get_ticks_msec() - sent_at >= 66:
 		sent_at = Time.get_ticks_msec()
 		var head := camera.global_position
 		var ahead := -camera.global_basis.z
-		var l: Vector3 = hands[0].global_position if hands[0].visible else head + Vector3(-0.25, -0.5, 0)
-		var r: Vector3 = hands[1].global_position if hands[1].visible else head + Vector3(0.25, -0.5, 0)
-		net.send({"t": "state", "p": [head.x, head.y, head.z, atan2(ahead.x, ahead.z), l.x, l.y, l.z, r.x, r.y, r.z]})
+		var p: Array = [head.x, head.y, head.z, atan2(ahead.x, ahead.z)]
+		for k in 2:
+			var at: Vector3 = hands[k].global_position if hands[k].visible else head + Vector3(-0.25 + k * 0.5, -0.5, 0)
+			var q := hands[k].global_basis.get_rotation_quaternion()
+			p.append_array([at.x, at.y, at.z, q.x, q.y, q.z, q.w])
+		net.send({"t": "state", "p": p})
 
 func _set_it(chosen: Array) -> void:
 	var mine := my_id in chosen
@@ -2028,8 +2301,8 @@ func _online_tags(delta: float) -> void:
 	var people := {my_id: [camera.global_position, hands[0].global_position, hands[1].global_position]}
 	for id in remotes:
 		var p: Array = remotes[id].to
-		if p.size() == 10:
-			people[id] = [Vector3(p[0], p[1], p[2]), Vector3(p[4], p[5], p[6]), Vector3(p[7], p[8], p[9])]
+		if p.size() == 18:
+			people[id] = [Vector3(p[0], p[1], p[2]), Vector3(p[4], p[5], p[6]), Vector3(p[11], p[12], p[13])]
 	var chosen: Array = _it_ids()
 	var playing := people.keys().filter(func(id): return _outside(people[id][0]))
 	if MODES[mode] == "CASUAL":
@@ -2127,11 +2400,11 @@ func _shoot(from: Vector3, way: Vector3) -> void:
 		bot_count = maxi(_active() - 1, 0)
 		var gone: Node3D = bots.pop_at(hit_bot)
 		gone.queue_free()
+		brains.remove_at(hit_bot)
 		bot_skins.remove_at(hit_bot)
 		bot_it.remove_at(hit_bot)
 
 func _check_mods() -> void:
-	_check_sliders()
 	var menu_button := controllers[0].is_button_pressed("by_button")
 	if menu_button and not held[0]:
 		_toggle_mods()

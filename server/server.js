@@ -70,7 +70,7 @@ function handle(c, m) {
   } else if (!c.room) {
     return;
   } else if (m.t === 'state') {
-    if (Array.isArray(m.p) && m.p.length === 10 && m.p.every(Number.isFinite))
+    if (Array.isArray(m.p) && m.p.length === 18 && m.p.every(Number.isFinite))
       for (const o of others(c)) send(o.socket, { t: 'state', id: c.id, p: m.p });
   } else if (m.t === 'look') {
     dress(c, m);
