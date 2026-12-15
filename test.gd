@@ -123,7 +123,9 @@ func run() -> void:
 	expect(game.mode == 1, "OPTION 2 picks infection")
 
 	# touch every key with a paw
+	game.developer = true
 	game.owned = game.ITEMS.duplicate()
+	game.owned.append("ADMIN")
 	game._apply_settings()
 	var pressed := 0
 	for panel in game.menu_panels.values():
@@ -133,12 +135,14 @@ func run() -> void:
 		for panel in game.menu_panels.values():
 			panel.visible = panel.is_ancestor_of(b.node)
 		game.mod_menu.visible = true
-		game.hands[0].global_position = b.node.global_position
-		game.hands[0].visible = true
+		for page in game.mod_pages:
+			page.visible = true
+		game.hands[1].global_position = b.node.global_position
+		game.hands[1].visible = true
 		b.down = [false, false]
 		game._check_buttons()
-		pressed += 1 if b.down[0] else 0
-		if not b.down[0]:
+		pressed += 1 if b.down[1] else 0
+		if not b.down[1]:
 			print("FAIL untouched key: %s %s shown=%s" % [b.action, b.value, b.node.is_visible_in_tree()])
 	expect(pressed == game.buttons.size(), "all %d keys can be touched" % game.buttons.size())
 	game.mod_menu.visible = false
@@ -236,6 +240,19 @@ func run() -> void:
 		await ticks(1)
 	expect(game.player.velocity.y > -0.2 or game.player.position.y > depth, "paddling down lifts you (%.2f -> %.2f)" % [depth, game.player.position.y])
 	game.test_hands = []
+	# pulling the paws back up (pads facing away) must not push you
+	game.player.position = game.BEACH + Vector3(0, -2.0, 38)
+	game.player.velocity = Vector3.ZERO
+	await ticks(10)
+	var before_up: float = game.player.position.y
+	game.test_hands = [Vector3(-0.3, -0.5, -0.3), Vector3(0.3, -0.5, -0.3)]
+	await ticks(2)
+	for i in 14:
+		game.test_hands[0].y += 0.04
+		game.test_hands[1].y += 0.04
+		await ticks(1)
+	expect(game.player.velocity.y <= 0.0, "recovery strokes do not paddle (vy %.2f)" % game.player.velocity.y)
+	game.test_hands = []
 	game.player.position = game.BEACH + Vector3(0, 2.0, 80)
 	await ticks(5)
 	expect(game._in_bounds(game.camera.global_position), "no leaving the beach")
@@ -291,17 +308,71 @@ func run() -> void:
 	run_command.call("DEVELOPER I AM A MINER")
 	await ticks(60)
 	expect(game.player.position.y > 70.0 and game.player.position.y < 71.5, "developer phrase goes to the dev room")
+	expect("ADMIN" in game.owned, "developers own the ADMIN cosmetic")
+	expect(game._video_id("https://youtu.be/dQw4w9WgXcQ?t=5") == "dQw4w9WgXcQ" and game._video_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ&x=1") == "dQw4w9WgXcQ" and game._video_id("hello") == "", "TV reads youtube links")
+	# the fridge and food
+	game._press("fridge", null)
+	await ticks(2)
+	var apple: Dictionary = game.foods[0]
+	expect(apple.node.visible, "food shows when the fridge is open")
+	game.hands[0].visible = true
+	game.hands[0].global_position = apple.node.global_position
+	game.grips = [1.0, 0.0]
+	game._update_foods(0.016)
+	expect(apple.held == 0, "grip grabs food")
+	game.hands[0].global_position = game.camera.global_position + Vector3(0, -0.1, -0.15)
+	game._update_foods(0.016)
+	expect(game.foods_eaten == 1 and apple.home_now, "food at your mouth gets eaten")
+	game.hands[0].global_position = apple.node.global_position
+	game._update_foods(0.016)
+	game.hands[0].global_position = game.dev_room.to_global(Vector3(0, 1.5, -1.0))
+	game._update_foods(0.016)
+	game.grips = [0.0, 0.0]
+	game._update_foods(0.016)
+	for i in 120:
+		game._update_foods(0.03)
+	var fell: float = apple.node.global_position.y - game.DEV_AT.y
+	expect(apple.held == -1 and fell < 1.0 and fell > -0.2, "dropped food lands (%.2f)" % fell)
+	game.hands[0].visible = false
+	game._press("fridge", null)
+	game._press("modtab", 2)
+	expect(game.mod_pages[2].visible and not game.mod_pages[0].visible, "mod menu tabs switch pages")
+	game._mod("pool")
+	await ticks(30)
+	expect(game._in_pool(game.camera.global_position + Vector3(3.0, 0, 0)) and game.player.position.x < game.POOL_X0, "GO POOL puts you beside the pool (%s)" % game.player.position)
+	game.player.position = Vector3((game.POOL_X0 + game.POOL_X1) / 2.0, -1.5, (game.POOL_Z0 + game.POOL_Z1) / 2.0)
+	game.player.velocity = Vector3.ZERO
+	await ticks(20)
+	expect(game.swimming and game._in_bounds(game.camera.global_position), "the forest pool is swimmable (%s)" % game.player.position)
+	game.player.position = Vector3(game.GAZEBO_AT.x, 1.0, game.GAZEBO_AT.z)
+	await ticks(30)
+	expect(game.player.position.y > 0.2 and game.player.position.y < 1.5, "the gazebo floor holds you (%.2f)" % game.player.position.y)
+	game.player.position = game.HILLS[3] + Vector3(0, 6, 0)
+	game.player.velocity = Vector3.ZERO
+	await ticks(40)
+	expect(game.player.position.y > 1.3, "hills are solid (%.2f)" % game.player.position.y)
+	game.tags_total = 4
+	game._board_text()
+	expect(game.board_label.text.contains("Tags: 4"), "the gazebo board shows your stats")
+	game._teleport(game.DEV_AT + Vector3(0, 0.75, 0))
+	await ticks(5)
 	game._press("dev_exit", null)
 	await ticks(5)
 
 	# clicking with the mouse
 	game._press("page", "ROOM")
-	game._move_cursor(Vector2(-0.65, 1.605 - 3 * 0.096))
+	game._move_cursor(game._icon_pos(3))
 	game._click()
 	expect(game.page == "MODE", "clicking an icon opens its window")
-	game._move_cursor(Vector2(0.735, 1.59))
+	expect(game.win_open, "the window is open")
+	game._move_cursor(game._close_at())
 	game._click()
-	expect(game.page == "ROOM", "the red X closes it")
+	expect(not game.win_open and not game.win.visible, "the red X closes the window")
+	game._press("togglewin", null)
+	var before_drag: Vector2 = game.win_at
+	game.win_at += Vector2(0.1, 0.05)
+	game._place_window()
+	expect(game.win_at != before_drag and game.win.position.x == game.win_at.x, "the window can be moved")
 	game.set_physics_process(false)
 	game.hands[0].visible = true
 	game.hands[0].global_position = game.pad.to_global(Vector3(-0.24, 0.19, 0.03))

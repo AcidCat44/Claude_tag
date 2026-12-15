@@ -24,6 +24,11 @@ server.stdout.once('data', async () => {
   const joined = await a.next('join');
   a.send({ t: 'state', p: [1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] });
   assert.equal((await b.next('state')).p[1], 2);
+  a.send({ t: 'score', tags: 7 });
+  b.send({ t: 'score', tags: 3 });
+  b.send({ t: 'board' });
+  const top = (await b.next('board')).top;
+  assert.deepEqual(top.map(e => e[1]), [7, 3]);
   b.send({ t: 'kick', id: welcome.peers[0].id });          // not a moderator: ignored
   a.send({ t: 'modkey', key: 'secretkey123' });
   assert.equal((await a.next('mod')).ok, true);

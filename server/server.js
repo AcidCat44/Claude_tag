@@ -47,6 +47,8 @@ function drop(c, reason) {
   c.socket.end();
 }
 
+const board = new Map();   // player code -> best tag count; resets when the server restarts
+
 function handle(c, m) {
   if (m.t === 'join') {
     const code = text(m.code, 8);
@@ -83,6 +85,12 @@ function handle(c, m) {
     c.mod = MOD_KEY.length >= 8 && a.length === b.length && crypto.timingSafeEqual(a, b);
     send(c.socket, { t: 'mod', ok: c.mod });
     if (!c.mod && ++c.wrong >= 5) drop(c, 'Too many wrong keys.');
+  } else if (m.t === 'score') {
+    const tags = Math.floor(Number(m.tags));
+    if (tags >= 0 && tags < 1e6) board.set(c.code, { name: c.name, tags: Math.max(tags, board.get(c.code)?.tags || 0) });
+  } else if (m.t === 'board') {
+    const top = [...board.values()].sort((x, y) => y.tags - x.tags).slice(0, 8).map(e => [e.name, e.tags]);
+    send(c.socket, { t: 'board', top });
   } else if ((m.t === 'kick' || m.t === 'ban') && c.mod) {
     const target = others(c).find(o => o.id === m.id);
     if (!target) return;

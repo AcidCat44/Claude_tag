@@ -63,7 +63,17 @@ const HATS := ["TOP HAT", "PARTY HAT", "CROWN", "WIZARD HAT", "PROPELLER CAP", "
 const EYEWEAR := ["GLASSES", "SUNGLASSES", "EYE PATCH", "SNORKEL"]
 const BEACH := Vector3(0, 0, 300)
 const WATER_Y := -0.35
-const SWIM_PUSH := 4.0
+const SWIM_PUSH := 5.5
+const POOL_X0 := 16.0
+const POOL_X1 := 28.0
+const POOL_Z0 := -28.0
+const POOL_Z1 := -16.0
+const POOL_Y := -0.5
+const POOL_FLOOR := -3.0
+const GAZEBO_AT := Vector3(10, 0, -4)
+const HILLS := [Vector3(-12, 0, -22), Vector3(-10, 0, 20), Vector3(8, 0, 26), Vector3(24, 0, 16)]
+const HILL_R := 20.0
+const HILL_H := 2.5
 const CODES := [["ORANGE", "852"], ["BLACK", "111"], ["WHITE", "999"], ["PINK", "967"], ["BLUE", "148"], ["GREEN", "274"]]
 const STUMP_AT := Vector3(-ARENA + STUMP + 0.4, 0, 0)    # against the city-side wall
 const BOT_NAMES := ["MITTENS", "MOSS", "BEAN", "BISCUIT", "PEPPER", "SOCKS", "WAFFLES", "PUDDING", "NOODLE"]
@@ -99,6 +109,24 @@ var sky: Environment
 var basket: Label3D
 var stand_sliders: Array = []
 var mod_buttons := {}
+var mod_pages: Array = []
+var swim_fast := false
+var dev_room: Node3D
+var tv_screen: MeshInstance3D
+var tv_label: Label3D
+var fridge_door: Node3D
+var fridge_open := false
+var foods: Array = []
+var grips := [0.0, 0.0]
+var foods_eaten := 0
+var food_note := 0.0
+var food_text := ""
+var board_label: Label3D
+var board_clock := 0.0
+var board_top: Array = []      # [[name, tags], ...] from the server
+var tags_total := 0
+var rounds_won := 0
+var rounds_played := 0
 var stand_swatch: MeshInstance3D
 var stand_node: Node3D
 var mode := 0
@@ -138,6 +166,17 @@ var pad: Node3D
 var mouse: Node3D
 var cursor: Node3D
 var cursor_at := Vector2(0, 1.2)
+var win: Node3D
+var win_at := Vector2(0.2, 1.35)
+var win_open := true
+var dragging := -1
+var drag_grab := Vector2.ZERO
+var caps := false
+var task_button: MeshInstance3D
+var task_label: Label3D
+var clock_label: Label3D
+var tv_title := ""
+var tv_id := ""
 var clicking := [false, false]
 var trigger := [0.0, 0.0]
 var hot: Array = []           # clickable areas on the screen
@@ -244,6 +283,9 @@ func _load_settings() -> void:
 		bot_count = maxi(int(file.get_value("player", "bot_command", 0)), 0)
 		owned = Array(file.get_value("player", "owned", worn.duplicate()))
 		tutorial_done = bool(file.get_value("player", "tutorial_done", false))
+		tags_total = int(file.get_value("player", "tags_total", 0))
+		rounds_won = int(file.get_value("player", "rounds_won", 0))
+		rounds_played = int(file.get_value("player", "rounds_played", 0))
 		vessel_done = bool(file.get_value("player", "vessel_done", false))
 		player_code = str(file.get_value("player", "player_code", ""))
 	if player_code.length() != 6:
@@ -271,9 +313,16 @@ func _group(item: String) -> Array:
 	return []
 
 func _apply_settings() -> void:
+	if not developer:
+		owned.erase("ADMIN")
+		worn.erase("ADMIN")
 	skin.albedo_color = INFECTED if player_it else _my_colour()
 	var index := PAGES.find(page)
 	window_title.text = WINDOWS[index]
+	win.visible = win_open
+	task_button.visible = win_open
+	task_label.text = WINDOWS[index] if win_open else ""
+	clock_label.text = "%02d:%02d" % [Time.get_time_dict_from_system().hour, Time.get_time_dict_from_system().minute]
 	var console := page == "CMD"
 	window_back.material_override = _flat(Color(0.02, 0.02, 0.02) if console else Color(0.93, 0.92, 0.86))
 	screen_text.modulate = Color(0.85, 0.9, 0.85) if console else Color(0.05, 0.05, 0.08)
@@ -292,7 +341,7 @@ func _apply_settings() -> void:
 		"MOVEMENT":
 			screen_text.text = "HAND TRACKING: %s\n\nOPTION 1 = ON\nOPTION 2 = OFF\nENTER = SWITCH\n\nOFF NEEDS CONTROLLERS" % ("ON" if use_hands else "OFF")
 	if page == "CMD":
-		screen_text.text = "\n".join(PackedStringArray(cmd_log.slice(maxi(cmd_log.size() - 7, 0)))) + "\nC:\\> " + cmd_line + "_"
+		screen_text.text = "\n".join(PackedStringArray(cmd_log.slice(maxi(cmd_log.size() - 7, 0)))) + "\nC:\\> " + (cmd_line if cmd_line.length() < 30 else "…" + cmd_line.right(28)) + "_"
 	if page == "CREDITS":
 		screen_text.text = "CLAUDE TAG  version %d\n\nGame made by Claude (Anthropic)\nfor AcidCat44\nMusic and mockups: AcidCat44\n\nMade with Godot. Unofficial fan\ngame, not tied to Gorilla Tag." % version
 	if menu_name:
@@ -332,6 +381,9 @@ func _apply_settings() -> void:
 	file.set_value("player", "bot_command", mini(bot_count, 20))     # huge numbers are not reloaded
 	file.set_value("player", "owned", owned)
 	file.set_value("player", "tutorial_done", tutorial_done)
+	file.set_value("player", "tags_total", tags_total)
+	file.set_value("player", "rounds_won", rounds_won)
+	file.set_value("player", "rounds_played", rounds_played)
 	file.set_value("player", "vessel_done", vessel_done)
 	file.set_value("player", "player_code", player_code)
 	file.save("user://settings.cfg")
@@ -340,7 +392,13 @@ func _press(action: String, value: Variant) -> void:
 	match action:
 		"page":
 			page = value
+			win_open = true
+		"togglewin":
+			win_open = not win_open
+		"caps":
+			caps = not caps
 		"arrow":
+			win_open = true
 			page = PAGES[posmod(PAGES.find(page) + value, PAGES.size())]
 		"wear":
 			if not value in owned:
@@ -355,8 +413,8 @@ func _press(action: String, value: Variant) -> void:
 			if page == "COLOUR" and value.is_valid_int():
 				rgb[channel] = int(value)
 				channel = (channel + 1) % 3
-			elif page == "CMD" and cmd_line.length() < 34:
-				cmd_line += value
+			elif page == "CMD" and cmd_line.length() < 120:
+				cmd_line += value if caps else value.to_lower()
 			elif page == "NAME" and player_name.length() < 12:
 				player_name += value
 			elif page == "ROOM" and typed.length() < 4:
@@ -408,6 +466,21 @@ func _press(action: String, value: Variant) -> void:
 			_show_menu("title")
 		"mod":
 			_mod(value)
+		"modtab":
+			_mod_tab(value)
+			_mod_text()
+		"dev_mods":
+			_toggle_mods()
+		"fridge":
+			fridge_open = not fridge_open
+			fridge_door.rotation.y = deg_to_rad(105.0) if fridge_open else 0.0
+		"tvopen":
+			if tv_id != "":
+				OS.shell_open("https://www.youtube.com/watch?v=" + tv_id)
+		"tvclear":
+			tv_id = ""
+			tv_screen.material_override = _flat(Color(0.03, 0.03, 0.08))
+			tv_label.text = "TV\n\nType  TV <youtube link>\non the stump PC"
 		"dev_exit":
 			_teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
 		"dev_fly":
@@ -475,6 +548,7 @@ func _command(line: String) -> void:
 			_say("CREDITS - credits and version")
 			_say("UPDATE - get the latest version")
 			_say("MAP [beach/forest/city] - travel")
+			_say("TV [youtube link] - show a video on the dev room TV")
 			_say("HELP - show this list")
 		"exit":
 			_say("Goodbye!")
@@ -483,11 +557,21 @@ func _command(line: String) -> void:
 		"developer":
 			if rest == DEV_PHRASE:
 				_say("Welcome, miner.")
-				developer = true
-				_say("Mod menu: press Y, or type MODS")
-				_teleport(DEV_AT + Vector3(0, 0.75, 0))
+				_enter_dev()
 			else:
 				_say("Access denied.")
+		"tv":
+			var id := _video_id(line.strip_edges().substr(2).strip_edges())
+			if id == "":
+				_say("Use: TV <youtube link>")
+			else:
+				_load_tv(id)
+		"dev":
+			if moderator or developer:
+				_say("Teleporting to the dev room.")
+				_enter_dev()
+			else:
+				_say("Unknown command. Type HELP")
 		"bot":
 			if words.size() == 2 and words[1].is_valid_int() and int(words[1]) >= 0:
 				bot_count = int(words[1])
@@ -611,17 +695,28 @@ func _downloaded(done: int, code: int, url: String, path: String) -> void:
 # ---------- mouse ----------
 
 func _move_cursor(to: Vector2) -> void:
-	cursor_at = Vector2(clampf(to.x, -0.79, 0.79), clampf(to.y, 0.84, 1.64))
+	cursor_at = Vector2(clampf(to.x, -SCREEN_W / 2.0 + 0.01, SCREEN_W / 2.0 - 0.01), clampf(to.y, SCREEN_Y - SCREEN_H / 2.0 + 0.09, SCREEN_Y + SCREEN_H / 2.0 - 0.01))
 	cursor.position = Vector3(cursor_at.x, cursor_at.y, 0.035)
 
 func _click() -> void:
+	if win_open and Rect2(win_at - Vector2(WIN_W, WIN_H) / 2.0, Vector2(WIN_W, WIN_H)).has_point(cursor_at):
+		if cursor_at.distance_to(_close_at()) < 0.045:
+			win_open = false
+			_apply_settings()
+			_play("click", cursor.global_position)
+		return                      # clicks on the window do not reach the desktop
 	for area_box in hot:
 		if area_box.rect.has_point(cursor_at):
 			_press(area_box.action, area_box.value)
 			_play("click", cursor.global_position)
 			return
 
-# rest a paw on the mouse pad to steer, trigger (or pinch) to click
+func _place_window() -> void:
+	win_at = Vector2(clampf(win_at.x, -SCREEN_W / 2.0 + WIN_W / 2.0, SCREEN_W / 2.0 - WIN_W / 2.0),
+		clampf(win_at.y, SCREEN_Y - SCREEN_H / 2.0 + 0.09 + WIN_H / 2.0, SCREEN_Y + SCREEN_H / 2.0 - WIN_H / 2.0))
+	win.position = Vector3(win_at.x, win_at.y, 0.0)
+
+# rest a paw on the mouse pad to steer, trigger (or pinch) to click; hold it on a title bar to drag
 func _check_mouse() -> void:
 	for i in 2:
 		var local := pad.to_local(hands[i].global_position)
@@ -631,10 +726,20 @@ func _check_mouse() -> void:
 			var x := clampf(local.x / 0.24, -1.0, 1.0)
 			var y := clampf(local.y / 0.19, -1.0, 1.0)
 			mouse.position = Vector3(x * 0.19, y * 0.14, 0.035)
-			_move_cursor(Vector2(x * 0.8, 1.24 + y * 0.41))
+			_move_cursor(Vector2(x * (SCREEN_W / 2.0 - 0.02), SCREEN_Y + y * (SCREEN_H / 2.0 - 0.05)))
 			if pressed and not clicking[i]:
 				_buzz(i, 0.5, 0.04)
-				_click()
+				if win_open and _title_rect().has_point(cursor_at):
+					dragging = i
+					drag_grab = win_at - cursor_at
+				else:
+					_click()
+		if dragging == i:
+			if pressed:
+				win_at = cursor_at + drag_grab
+				_place_window()
+			else:
+				dragging = -1
 		clicking[i] = pressed
 
 func _make_sounds() -> void:
@@ -645,6 +750,7 @@ func _make_sounds() -> void:
 		"tag": _noise(0.35, 0.05, 440.0),
 		"rock": _noise(0.07, 0.6, 320.0),
 		"splash": _noise(0.4, 0.15, 0.0),
+		"munch": _noise(0.18, 0.35, 140.0),
 	}
 
 # a short decaying burst of filtered noise, plus an optional tone
@@ -800,9 +906,9 @@ func _sky() -> void:
 		colour = Color(0.45, 0.74, 0.96)
 		density = 0.003
 		ambient = Color(0.8, 0.82, 0.82)
-		if swimming:
-			colour = Color(0.08, 0.38, 0.55)
-			density = 0.09
+	if swimming:
+		colour = Color(0.08, 0.38, 0.55)
+		density = 0.09
 	sky.background_color = colour
 	sky.fog_light_color = colour
 	sky.fog_density = density
@@ -826,7 +932,24 @@ func _build_world() -> void:
 	world.environment = env
 	add_child(world)
 
-	_block(Vector3(0, -0.5, 0), Vector3(ARENA * 2, 1, ARENA * 2), Color(0.2, 0.36, 0.16), 0.0, "grass")
+	var grass_colour := Color(0.2, 0.36, 0.16)
+	# the ground is thick on every side of the pool, so the pool can be a deep hole
+	var cx := (POOL_X0 + POOL_X1) / 2.0
+	_block(Vector3((-ARENA + POOL_X0) / 2.0, -2.0, 0), Vector3(POOL_X0 + ARENA, 4, ARENA * 2), grass_colour, 0.0, "grass")
+	_block(Vector3((POOL_X1 + ARENA) / 2.0, -2.0, 0), Vector3(ARENA - POOL_X1, 4, ARENA * 2), grass_colour, 0.0, "grass")
+	_block(Vector3(cx, -2.0, (-ARENA + POOL_Z0) / 2.0), Vector3(POOL_X1 - POOL_X0, 4, POOL_Z0 + ARENA), grass_colour, 0.0, "grass")
+	_block(Vector3(cx, -2.0, (POOL_Z1 + ARENA) / 2.0), Vector3(POOL_X1 - POOL_X0, 4, ARENA - POOL_Z1), grass_colour, 0.0, "grass")
+	_build_pool()
+	for hill in HILLS:
+		var shape := SphereShape3D.new()
+		shape.radius = HILL_R
+		var mesh := SphereMesh.new()
+		mesh.radius = HILL_R
+		mesh.height = HILL_R * 2.0
+		mesh.radial_segments = 32
+		mesh.rings = 16
+		_solid(shape, mesh, Color(0.22, 0.4, 0.18), hill + Vector3(0, HILL_H - HILL_R, 0), 0.0, "grass")
+	_build_gazebo()
 	var hedge := Color(0.16, 0.24, 0.15)
 	for side in [-1.0, 1.0]:
 		_block(Vector3(0, CEILING / 2.0, side * (ARENA + 0.5)), Vector3(ARENA * 2 + 4, CEILING, 2), hedge)
@@ -847,7 +970,7 @@ func _build_world() -> void:
 	while placed.size() < 70 and tries < 5000:
 		tries += 1
 		var spot := Vector2(random.randf_range(-ARENA + 2, ARENA - 2), random.randf_range(-ARENA + 2, ARENA - 2))
-		if spot.distance_to(Vector2(STUMP_AT.x, 0)) < 8.0 or spot.length() < 3.0 or absf(spot.y) < 3.5 or placed.any(func(p): return p.distance_to(spot) < 4.5):
+		if _clear_of_features(spot) or spot.distance_to(Vector2(STUMP_AT.x, 0)) < 8.0 or spot.length() < 3.0 or absf(spot.y) < 3.5 or placed.any(func(p): return p.distance_to(spot) < 4.5):
 			continue
 		placed.append(spot)
 		var base := Vector3(spot.x, 0, spot.y)
@@ -868,12 +991,62 @@ func _build_world() -> void:
 	for i in 40:
 		var angle := i * TAU / 40.0 + random.randf_range(-0.15, 0.15)
 		var spot := Vector3(sin(angle), 0, cos(angle)) * random.randf_range(8.0, ARENA - 3.0)
-		if spot.distance_to(STUMP_AT) < 7.5:
+		if spot.distance_to(STUMP_AT) < 7.5 or _clear_of_features(Vector2(spot.x, spot.z)):
 			continue
 		if i % 2 == 0:
 			_block(spot + Vector3.UP * 0.4, Vector3(1.6, 0.8, 1.3), Color(0.45, 0.47, 0.47), angle, "rock")
 		else:
 			_block(spot + Vector3.UP * 0.25, Vector3(3.0, 0.5, 0.5), bark, angle)
+
+# true where a tree or rock would land in the pool or the gazebo
+func _clear_of_features(spot: Vector2) -> bool:
+	if spot.x > POOL_X0 - 3.0 and spot.x < POOL_X1 + 3.0 and spot.y > POOL_Z0 - 3.0 and spot.y < POOL_Z1 + 3.0:
+		return true
+	return spot.distance_to(Vector2(GAZEBO_AT.x, GAZEBO_AT.z)) < 6.0
+
+func _build_pool() -> void:
+	var cx := (POOL_X0 + POOL_X1) / 2.0
+	var cz := (POOL_Z0 + POOL_Z1) / 2.0
+	var depth := -POOL_FLOOR
+	_block(Vector3(cx, POOL_FLOOR - 0.5, cz), Vector3(POOL_X1 - POOL_X0, 1, POOL_Z1 - POOL_Z0), Color(0.55, 0.6, 0.62), 0.0, "rock")
+	# a slope down into the water along the north side
+	var run := 6.0
+	var tilt := -atan2(depth, run)
+	var length := sqrt(run * run + depth * depth)
+	var normal := Vector3(0, cos(tilt), sin(tilt))
+	var top_middle := Vector3(cx, -depth / 2.0, POOL_Z1 - run / 2.0)
+	_ramp(top_middle - normal * 0.2, Vector3(4.0, 0.4, length), tilt, Color(0.8, 0.74, 0.55))
+	# stones round the edge
+	for k in 9:
+		var a := POOL_X0 + 0.7 + k * (POOL_X1 - POOL_X0 - 1.4) / 8.0
+		for z in [POOL_Z0 + 0.15, POOL_Z1 - 0.15]:
+			if z == POOL_Z1 - 0.15 and absf(a - cx) < 2.4:
+				continue
+			_block(Vector3(a, 0.12, z), Vector3(1.1, 0.24, 0.5), Color(0.5, 0.5, 0.5), 0.0, "rock")
+	var surface := PlaneMesh.new()
+	surface.size = Vector2(POOL_X1 - POOL_X0, POOL_Z1 - POOL_Z0)
+	var wet := StandardMaterial3D.new()
+	wet.albedo_color = Color(0.1, 0.5, 0.8, 0.55)
+	wet.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wet.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_mesh(surface, wet, Vector3(cx, POOL_Y, cz), self)
+	_text("POOL", Vector3(POOL_X0 - 0.6, 1.4, cz), self, 0.01).rotation.y = -PI / 2.0
+
+# a little shelter with the leaderboard between two of its posts
+func _build_gazebo() -> void:
+	var g := GAZEBO_AT
+	var white := Color(0.88, 0.84, 0.74)
+	var red := Color(0.55, 0.2, 0.18)
+	_trunk(g, 3.5, 0.25, white)
+	for k in 8:
+		var a := (k + 0.5) * TAU / 8.0
+		_trunk(g + Vector3(sin(a) * 3.1, 0.25, cos(a) * 3.1), 0.12, 3.2, white)
+	_trunk(g + Vector3(0, 3.45, 0), 3.7, 0.2, red)
+	_cone(3.7, 0.0, 1.5, _material(red), g + Vector3(0, 4.4, 0), self)
+	_block(g + Vector3(0, 0.5, 2.2), Vector3(2.4, 0.5, 0.5), Color(0.45, 0.3, 0.18))
+	_block(g + Vector3(2.3, 0.5, 0.4), Vector3(0.5, 0.5, 2.0), Color(0.45, 0.3, 0.18))
+	board_label = _sign("TOP TAGGERS (ONLINE)\n1. XXXXXXXXXXXX   000\n2.\n3.\n4.\n5.\n6.\n7.\n8.", g + Vector3(0, 1.75, -2.35), 0.0, 0.0038)
+	_board_text()
 
 # ---------- stump clubhouse ----------
 
@@ -1095,6 +1268,8 @@ func _build_wardrobe(pos: Vector3, turn: float) -> void:
 	for i in ITEMS.size():
 		_button(stand, Vector3(-0.72 + (i % 4) * 0.48, 1.3 - (i / 4) * 0.17, 0), ITEMS[i].replace(" ", "\n"), Color(0.2, 0.3, 0.5), "wear", ITEMS[i], 0.44)
 		wardrobe.append([ITEMS[i], buttons.back().node])
+	_button(stand, Vector3(0.72, 0.62, 0), "ADMIN", Color(0.6, 0.45, 0.1), "wear", "ADMIN", 0.44)
+	wardrobe.append(["ADMIN", buttons.back().node])
 	# colour bars: slide a paw along them
 	stand_swatch = _ball(0.001, _flat(Color.WHITE), Vector3(-0.78, 0.36, 0.0), stand)
 	var square := BoxMesh.new()
@@ -1127,24 +1302,168 @@ func _check_stand_sliders() -> void:
 					_buzz(i, 0.3, 0.02)
 					_apply_settings()
 
+# a sofa that faces local -Z
+func _sofa(pos: Vector3, turn: float, c: Color) -> void:
+	var turned := Basis(Vector3.UP, turn)
+	for part in [[Vector3(0, 0.25, 0), Vector3(2.4, 0.5, 0.9)], [Vector3(0, 0.75, 0.4), Vector3(2.4, 0.6, 0.2)],
+			[Vector3(-1.2, 0.45, 0), Vector3(0.2, 0.7, 0.9)], [Vector3(1.2, 0.45, 0), Vector3(0.2, 0.7, 0.9)]]:
+		_block(pos + turned * part[0], part[1], c, turn, "wood")
+
+func _neon(pos: Vector3, size: Vector3, c: Color) -> void:
+	var box := BoxMesh.new()
+	box.size = size
+	_mesh(box, _glow(c), pos, build_root)
+
+func _beanbag(pos: Vector3, c: Color) -> void:
+	var shape := SphereShape3D.new()
+	shape.radius = 0.4
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.55
+	mesh.height = 0.8
+	_solid(shape, mesh, c, pos + Vector3(0, 0.3, 0), 0.0, "grass")
+
+func _food_model(kind: String) -> Node3D:
+	var root := Node3D.new()
+	match kind:
+		"APPLE":
+			_ball(0.065, _material(Color(0.85, 0.1, 0.1)), Vector3.ZERO, root)
+			_cone(0.012, 0.012, 0.04, _material(Color(0.3, 0.2, 0.1)), Vector3(0, 0.07, 0), root)
+			_ball(0.02, _material(Color(0.2, 0.6, 0.2)), Vector3(0.03, 0.08, 0), root)
+		"PIZZA":
+			_cone(0.14, 0.14, 0.02, _material(Color(0.95, 0.7, 0.3)), Vector3.ZERO, root)
+			for k in 5:
+				_ball(0.02, _material(Color(0.8, 0.15, 0.1)), Vector3(sin(k * 1.3) * 0.07, 0.012, cos(k * 1.3) * 0.07), root)
+		"BURGER":
+			_cone(0.08, 0.08, 0.03, _material(Color(0.85, 0.6, 0.3)), Vector3(0, -0.04, 0), root)
+			_cone(0.085, 0.085, 0.02, _material(Color(0.3, 0.7, 0.2)), Vector3(0, -0.015, 0), root)
+			_cone(0.08, 0.08, 0.03, _material(Color(0.4, 0.22, 0.12)), Vector3(0, 0.01, 0), root)
+			_ball(0.08, _material(Color(0.85, 0.6, 0.3)), Vector3(0, 0.03, 0), root).scale = Vector3(1, 0.5, 1)
+		"CAKE":
+			_cone(0.1, 0.1, 0.1, _material(Color(0.97, 0.7, 0.8)), Vector3.ZERO, root)
+			_ball(0.025, _material(Color(0.85, 0.1, 0.15)), Vector3(0, 0.07, 0), root)
+		"DONUT":
+			var ring := TorusMesh.new()
+			ring.inner_radius = 0.03
+			ring.outer_radius = 0.08
+			_mesh(ring, _material(Color(0.95, 0.55, 0.75)), Vector3.ZERO, root)
+		"CHEESE":
+			var wedge := PrismMesh.new()
+			wedge.size = Vector3(0.15, 0.08, 0.1)
+			_mesh(wedge, _material(Color(1.0, 0.85, 0.2)), Vector3.ZERO, root)
+	return root
+
 func _build_dev_room() -> void:
 	var room := Node3D.new()
 	room.position = DEV_AT
 	add_child(room)
 	build_root = room
-	var wall := Color(0.2, 0.12, 0.32)
-	_block(Vector3(0, -0.5, 0), Vector3(14, 1, 14), Color(0.3, 0.3, 0.36), 0.0, "rock")
-	_block(Vector3(0, 6.5, 0), Vector3(14, 1, 14), wall, 0.0, "brick")
+	dev_room = room
+	var wall := Color(0.16, 0.12, 0.28)
+	_block(Vector3(0, -0.5, 0), Vector3(14, 1, 14), Color(0.42, 0.28, 0.17), 0.0, "wood")
+	_block(Vector3(0, 6.5, 0), Vector3(14, 1, 14), Color(0.12, 0.09, 0.2), 0.0, "brick")
 	for side in [-1.0, 1.0]:
 		_block(Vector3(side * 7.0, 3, 0), Vector3(1, 6, 14), wall, 0.0, "brick")
 		_block(Vector3(0, 3, side * 7.0), Vector3(14, 6, 1), wall, 0.0, "brick")
-	_text("DEV ROOM\n\nFLY: hold the right trigger", Vector3(0, 2.0, -4.0), room, 0.006)
+	_panel(room, Vector3(0, 0.012, 0.3), Vector3(6, 0.02, 4.5), Color(0.55, 0.2, 0.3))
+	_panel(room, Vector3(0, 0.02, 0.3), Vector3(5.2, 0.02, 3.7), Color(0.85, 0.7, 0.45))
+	# neon strips and string lights
+	_neon(Vector3(0, 5.6, -6.45), Vector3(12.6, 0.07, 0.04), Color(1.0, 0.2, 0.6))
+	_neon(Vector3(0, 5.6, 6.45), Vector3(12.6, 0.07, 0.04), Color(0.3, 1.0, 0.5))
+	_neon(Vector3(-6.45, 5.6, 0), Vector3(0.04, 0.07, 12.6), Color(0.2, 0.9, 1.0))
+	_neon(Vector3(6.45, 5.6, 0), Vector3(0.04, 0.07, 12.6), Color(0.7, 0.3, 1.0))
+	for k in 15:
+		var tint := Color.from_hsv(k / 15.0, 0.6, 1.0)
+		_ball(0.07, _glow(tint), Vector3(-6.0 + k * 0.86, 5.3 - 0.25 * sin(k * PI / 14.0 * 3.0), 6.3), room)
+		_ball(0.07, _glow(tint), Vector3(-6.3, 5.3 - 0.25 * sin(k * PI / 14.0 * 3.0), -6.0 + k * 0.86), room)
+	_panel(room, Vector3(0, 5.7, 0), Vector3(0.02, 1.2, 0.02), Color(0.3, 0.3, 0.3))
+	_ball(0.4, _glow(Color(0.75, 0.85, 1.0)), Vector3(0, 5.0, 0), room)
+	# the TV wall
+	_block(Vector3(0, 0.3, -6.05), Vector3(3.6, 0.6, 0.7), Color(0.25, 0.17, 0.1), 0.0, "wood")
+	_panel(room, Vector3(0, 2.1, -6.4), Vector3(3.7, 2.1, 0.1), Color(0.05, 0.05, 0.06))
+	var glass := BoxMesh.new()
+	glass.size = Vector3(3.5, 1.9, 0.02)
+	tv_screen = _mesh(glass, _flat(Color(0.03, 0.03, 0.08)), Vector3(0, 2.1, -6.33), room)
+	tv_label = _text("TV\n\nType  TV <youtube link>\non the stump PC", Vector3(0, 2.1, -6.31), room, 0.008)
+	tv_label.outline_size = 12
+	_neon(Vector3(0, 3.2, -6.4), Vector3(3.9, 0.06, 0.04), Color(0.2, 0.9, 1.0))
+	_neon(Vector3(0, 1.0, -6.4), Vector3(3.9, 0.06, 0.04), Color(1.0, 0.2, 0.6))
+	_text("DEV LOUNGE", Vector3(0, 4.0, -6.4), room, 0.012).modulate = Color(1.0, 0.7, 0.9)
+	_button(room, Vector3(-0.6, 0.72, -5.65), "OPEN IN\nBROWSER", Color(0.7, 0.15, 0.15), "tvopen", null, 0.55)
+	_button(room, Vector3(0.1, 0.72, -5.65), "CLEAR", Color(0.3, 0.3, 0.4), "tvclear", null, 0.4)
+	# seating
+	_sofa(Vector3(0, 0, 2.7), 0.0, Color(0.2, 0.35, 0.5))
+	_sofa(Vector3(-4.6, 0, -0.4), -PI / 2.0, Color(0.5, 0.25, 0.3))
+	_block(Vector3(0, 0.2, 1.4), Vector3(1.5, 0.4, 0.7), Color(0.3, 0.2, 0.12), 0.0, "wood")
+	_beanbag(Vector3(-2.6, 0, -2.6), Color(0.9, 0.5, 0.2))
+	_beanbag(Vector3(2.2, 0, -3.3), Color(0.3, 0.7, 0.5))
+	_beanbag(Vector3(-3.7, 0, -4.0), Color(0.7, 0.3, 0.8))
+	# plants, books and a lamp
+	for spot in [Vector2(-5.8, -5.8), Vector2(-5.8, 5.8), Vector2(5.8, 5.8)]:
+		_trunk(Vector3(spot.x, 0, spot.y), 0.25, 0.5, Color(0.6, 0.3, 0.2))
+		for k in 4:
+			_ball(0.28 + k * 0.02, _material(Color(0.15, 0.5 + k * 0.05, 0.2)), Vector3(spot.x + sin(k * 1.7) * 0.15, 0.8 + k * 0.2, spot.y + cos(k * 1.7) * 0.15), room)
+	_block(Vector3(-6.3, 1.2, 3.8), Vector3(0.4, 2.4, 2.6), Color(0.35, 0.22, 0.12), 0.0, "wood")
+	for shelf in 3:
+		for k in 9:
+			_panel(room, Vector3(-6.07, 0.55 + shelf * 0.7, 2.7 + k * 0.25), Vector3(0.1, 0.4, 0.15), Color.from_hsv(fmod(k * 0.13 + shelf * 0.3, 1.0), 0.6, 0.8))
+	_trunk(Vector3(-5.2, 0, 5.6), 0.04, 1.7, Color(0.1, 0.1, 0.1))
+	_ball(0.22, _glow(Color(1.0, 0.85, 0.5)), Vector3(-5.2, 1.85, 5.6), room)
+	# the kitchen along the right wall
+	var marble := Color(0.88, 0.88, 0.9)
+	_block(Vector3(6.05, 0.475, -3.6), Vector3(0.8, 0.95, 4.2), Color(0.3, 0.3, 0.38), 0.0, "wood")
+	_panel(room, Vector3(6.0, 0.97, -3.6), Vector3(0.9, 0.04, 4.3), marble)
+	for spot in [Vector2(5.95, -4.7), Vector2(5.95, -4.1), Vector2(6.25, -4.7), Vector2(6.25, -4.1)]:
+		_cone(0.12, 0.12, 0.02, _material(Color(0.05, 0.05, 0.05)), Vector3(spot.x, 1.0, spot.y), room)
+	_panel(room, Vector3(6.0, 1.0, -2.5), Vector3(0.5, 0.03, 0.6), Color(0.35, 0.4, 0.45))
+	_trunk(Vector3(6.35, 0.99, -2.5), 0.02, 0.3, Color(0.7, 0.7, 0.75))
+	_text("KITCHEN", Vector3(6.4, 2.6, -2.0), room, 0.008).rotation.y = -PI / 2.0
+	for rail in 3:
+		_block(Vector3(6.3, 1.9 + rail * 0.0, -4.6 + rail * 1.2), Vector3(0.4, 0.7, 1.0), Color(0.3, 0.3, 0.38), 0.0, "wood")
+	_block(Vector3(3.6, 0.45, -2.4), Vector3(1.1, 0.9, 2.4), Color(0.6, 0.45, 0.28), 0.0, "wood")
+	_ball(0.2, _material(Color(0.8, 0.3, 0.2)), Vector3(3.6, 1.0, -3.0), room).scale = Vector3(1, 0.5, 1)
+	for k in 3:
+		_trunk(Vector3(2.7, 0, -3.3 + k * 1.2), 0.2, 0.6, Color(0.7, 0.2, 0.2))
+	# the fridge, with a door that swings
+	var steel := Color(0.85, 0.87, 0.9)
+	var fz := 2.4
+	_block(Vector3(6.46, 1.0, fz), Vector3(0.08, 2.0, 1.0), steel)
+	_block(Vector3(6.0, 1.0, fz - 0.46), Vector3(0.9, 2.0, 0.08), steel)
+	_block(Vector3(6.0, 1.0, fz + 0.46), Vector3(0.9, 2.0, 0.08), steel)
+	_block(Vector3(6.0, 2.04, fz), Vector3(0.9, 0.08, 1.0), steel)
+	_block(Vector3(6.0, 0.05, fz), Vector3(0.9, 0.1, 1.0), steel)
+	for y in [0.75, 1.4]:
+		_block(Vector3(6.0, y, fz), Vector3(0.8, 0.04, 0.84), Color(0.7, 0.85, 0.95))
+	fridge_door = Node3D.new()
+	fridge_door.position = Vector3(5.56, 0.0, fz + 0.5)
+	room.add_child(fridge_door)
+	_panel(fridge_door, Vector3(0, 1.02, -0.5), Vector3(0.06, 2.04, 1.0), steel)
+	_panel(fridge_door, Vector3(-0.05, 1.1, -0.88), Vector3(0.04, 0.5, 0.04), Color(0.3, 0.3, 0.3))
+	var fboard := Node3D.new()
+	fboard.position = Vector3(5.3, 1.2, fz - 1.1)
+	fboard.rotation.y = -PI / 2.0
+	room.add_child(fboard)
+	_button(fboard, Vector3.ZERO, "FRIDGE\nOPEN / CLOSE", Color(0.2, 0.45, 0.7), "fridge", null, 0.6)
+	_text("GRAB FOOD WITH GRIP,\nHOLD IT TO YOUR MOUTH", Vector3(0, 0.25, 0), fboard, 0.0022)
+	# food: shelves inside the fridge
+	var menu := [["APPLE", 1.4, -0.2], ["CHEESE", 1.4, 0.2], ["BURGER", 0.75, -0.2], ["PIZZA", 0.75, 0.2], ["DONUT", 0.1, -0.2], ["CAKE", 0.1, 0.2]]
+	for entry in menu:
+		var item := _food_model(entry[0])
+		var home := Vector3(6.0, entry[1] + 0.1, fz + entry[2])
+		item.position = home
+		room.add_child(item)
+		item.visible = false
+		foods.append({"node": item, "name": entry[0], "home": home, "held": -1, "home_now": true, "speed": Vector3.ZERO, "rest": 0.0})
+	# the controls, on the wall behind the sofa
+	var panel := Node3D.new()
+	panel.position = Vector3(0, 1.3, 6.35)
+	panel.rotation.y = PI
+	room.add_child(panel)
+	_text("DEV CONTROLS\nFLY: hold the right trigger", Vector3(0, 0.6, 0), panel, 0.005)
 	var actions := [["BACK TO\nSTUMP", "dev_exit", Color(0.6, 0.15, 0.15)], ["FLY\nON / OFF", "dev_fly", Color(0.15, 0.4, 0.6)],
-		["SPEED\nON / OFF", "dev_speed", Color(0.2, 0.5, 0.2)]]
+		["SPEED\nON / OFF", "dev_speed", Color(0.2, 0.5, 0.2)], ["MOD MENU\nON / OFF", "dev_mods", Color(0.4, 0.2, 0.6)]]
 	for i in actions.size():
-		_button(room, Vector3(-0.7 + i * 0.7, 0.7, -1.2), actions[i][0], actions[i][2], actions[i][1], null, 0.5)
+		_button(panel, Vector3(-1.05 + i * 0.7, 0.0, 0), actions[i][0], actions[i][2], actions[i][1], null, 0.6)
 	build_root = self
-
 
 # ---------- the beach ----------
 
@@ -1385,52 +1704,131 @@ func _flat(c: Color) -> StandardMaterial3D:
 		materials[key] = m
 	return materials[key]
 
-func _rect(x: float, y: float, w: float, h: float, z: float, c: Color) -> MeshInstance3D:
+func _rect(x: float, y: float, w: float, h: float, z: float, c: Color, parent: Node = null) -> MeshInstance3D:
 	var mesh := BoxMesh.new()
 	mesh.size = Vector3(w, h, 0.004)
-	return _mesh(mesh, _flat(c), Vector3(x, y, z), pc)
+	return _mesh(mesh, _flat(c), Vector3(x, y, z), parent if parent else pc)
 
 func _clickable(x: float, y: float, w: float, h: float, action: String, value: Variant) -> void:
 	hot.append({"rect": Rect2(x - w / 2.0, y - h / 2.0, w, h), "action": action, "value": value})
 
+const SCREEN_W := 2.0
+const SCREEN_Y := 1.3
+const SCREEN_H := 1.1
+const WIN_W := 1.1
+const WIN_H := 0.66
+
+func _icon_pos(i: int) -> Vector2:
+	return Vector2(-0.9 + (i / 4) * 0.22, 1.72 - (i % 4) * 0.23)
+
+func _close_at() -> Vector2:
+	return win_at + Vector2(WIN_W / 2.0 - 0.04, WIN_H / 2.0 - 0.03)
+
+func _title_rect() -> Rect2:
+	return Rect2(win_at.x - WIN_W / 2.0, win_at.y + WIN_H / 2.0 - 0.06, WIN_W - 0.09, 0.06)
+
+func _disc(parent: Node, pos: Vector3, radius: float, c: Color, squash := Vector2(1, 1)) -> void:
+	var ball := _ball(radius, _flat(c), pos, parent)
+	ball.scale = Vector3(squash.x, squash.y, 0.08)
+
+# the small pictures on the desktop, drawn from flat shapes
+func _draw_icon(i: int, at: Vector2) -> void:
+	var z := -0.012
+	var spot := Vector3(at.x, at.y, z)
+	match i:
+		0:      # house
+			_rect(at.x, at.y - 0.015, 0.085, 0.06, z, Color(0.95, 0.85, 0.6))
+			var roof := PrismMesh.new()
+			roof.size = Vector3(0.115, 0.05, 0.004)
+			_mesh(roof, _flat(Color(0.8, 0.2, 0.15)), spot + Vector3(0, 0.04, 0.002), pc)
+			_rect(at.x, at.y - 0.03, 0.02, 0.03, z + 0.002, Color(0.4, 0.25, 0.12))
+		1:      # person
+			_disc(pc, spot + Vector3(0, 0.035, 0), 0.026, Color(0.98, 0.8, 0.62))
+			_disc(pc, spot + Vector3(0, -0.035, 0), 0.05, Color(0.2, 0.45, 0.85), Vector2(1, 0.7))
+		2:      # palette with paint
+			_disc(pc, spot, 0.055, Color(0.75, 0.5, 0.25), Vector2(1.1, 0.85))
+			for k in 4:
+				_disc(pc, spot + Vector3(-0.03 + k * 0.02, 0.015 - (k % 2) * 0.03, 0.002), 0.011, [Color(0.9, 0.15, 0.15), Color(0.95, 0.85, 0.1), Color(0.2, 0.7, 0.25), Color(0.2, 0.4, 0.95)][k])
+		3:      # game pad
+			_rect(at.x, at.y, 0.12, 0.06, z, Color(0.45, 0.45, 0.5))
+			_disc(pc, spot + Vector3(-0.035, 0, 0.002), 0.014, Color(0.1, 0.1, 0.12))
+			_disc(pc, spot + Vector3(0.025, 0.012, 0.002), 0.01, Color(0.9, 0.2, 0.2))
+			_disc(pc, spot + Vector3(0.045, -0.008, 0.002), 0.01, Color(0.2, 0.5, 0.95))
+		4:      # turning arrow
+			var ring := TorusMesh.new()
+			ring.inner_radius = 0.03
+			ring.outer_radius = 0.05
+			var loop := _mesh(ring, _flat(Color(0.2, 0.55, 0.95)), spot, pc)
+			loop.rotation.x = PI / 2.0
+			loop.scale = Vector3(1, 1, 0.1)
+			var head := PrismMesh.new()
+			head.size = Vector3(0.05, 0.04, 0.004)
+			_mesh(head, _flat(Color(0.2, 0.55, 0.95)), spot + Vector3(0.04, 0.04, 0.002), pc).rotation.z = -0.8
+		5:      # hand
+			_rect(at.x, at.y - 0.02, 0.07, 0.055, z, Color(0.98, 0.82, 0.3))
+			for k in 4:
+				_rect(at.x - 0.027 + k * 0.018, at.y + 0.027, 0.014, 0.05, z, Color(0.98, 0.82, 0.3))
+			_rect(at.x - 0.05, at.y - 0.005, 0.03, 0.014, z, Color(0.98, 0.82, 0.3))
+		6:      # black command box
+			_rect(at.x, at.y, 0.12, 0.085, z, Color(0.05, 0.05, 0.06))
+			_rect(at.x, at.y + 0.034, 0.12, 0.016, z + 0.001, Color(0.4, 0.4, 0.45))
+			var prompt := _text(">_", spot + Vector3(0, -0.006, 0.004), pc, 0.0012)
+			prompt.modulate = Color(0.3, 1.0, 0.4)
+		7:      # info
+			_disc(pc, spot, 0.055, Color(0.15, 0.4, 0.9))
+			var mark := _text("i", spot + Vector3(0, 0, 0.004), pc, 0.0035)
+			mark.modulate = Color.WHITE
+
 func _build_computer() -> void:
 	pc = Node3D.new()
-	pc.position = Vector3(STUMP - 0.15, HIGH, 0)          # straight ahead when you spawn
+	pc.position = Vector3(STUMP - 0.15, HIGH + 0.5, 0)       # on a table, straight ahead when you spawn
 	pc.rotation.y = -PI / 2.0
+	pc.scale = Vector3.ONE * 0.62
 	build_root.add_child(pc)
 	var beige := Color(0.82, 0.8, 0.72)
 	var shade := Color(0.55, 0.53, 0.46)
 	var dark := Color(0.09, 0.09, 0.08)
-	_panel(pc, Vector3(0, 1.22, -0.09), Vector3(1.82, 1.04, 0.12), beige)
-	_panel(pc, Vector3(0, 0.66, -0.09), Vector3(0.5, 0.14, 0.1), shade)
-	_panel(pc, Vector3(0, 0.1, 0.15), Vector3(0.9, 0.2, 0.45), shade)
+	# the table it stands on
+	_block(Vector3(STUMP - 0.15 - 0.45, HIGH + 0.25, 0), Vector3(1.7, 0.5, 2.6), Color(0.5, 0.33, 0.18))
+	_panel(pc, Vector3(0, SCREEN_Y, -0.09), Vector3(SCREEN_W + 0.2, SCREEN_H + 0.2, 0.12), beige)
+	_panel(pc, Vector3(0, 0.45, -0.09), Vector3(0.3, 0.4, 0.1), shade)
+	_panel(pc, Vector3(0.07, 0.11, 0.18), Vector3(2.2, 0.22, 0.55), shade)
 
-	# desktop: blue sky, green hill
-	_rect(0, 1.24, 1.62, 0.84, -0.024, Color(0.36, 0.6, 0.93))
-	_rect(0, 0.98, 1.62, 0.3, -0.02, Color(0.33, 0.66, 0.22))
-	# taskbar with a start button
-	_rect(0, 0.855, 1.62, 0.07, -0.012, Color(0.13, 0.36, 0.85))
-	_rect(-0.69, 0.855, 0.22, 0.07, -0.006, Color(0.23, 0.62, 0.2))
-	_text("start", Vector3(-0.69, 0.855, 0.004), pc, 0.0017)
-	_clickable(-0.69, 0.855, 0.22, 0.07, "page", "CMD")
-	# icons down the left
-	var icon_colours := [Color(0.95, 0.8, 0.3), Color(0.9, 0.95, 1.0), Color(0.9, 0.3, 0.6), Color(0.3, 0.8, 0.4),
-		Color(0.9, 0.55, 0.2), Color(0.95, 0.75, 0.6), Color(0.08, 0.08, 0.08), Color(0.6, 0.35, 0.85)]
+	# desktop: the classic blue sky and green hill
+	_rect(0, SCREEN_Y, SCREEN_W, SCREEN_H, -0.024, Color(0.36, 0.6, 0.93))
+	_rect(0, 0.98, SCREEN_W, 0.36, -0.02, Color(0.33, 0.66, 0.22))
+	# taskbar: start button, the open window, a clock
+	var bar_y := SCREEN_Y - SCREEN_H / 2.0 + 0.04
+	_rect(0, bar_y, SCREEN_W, 0.08, -0.004, Color(0.13, 0.36, 0.85))
+	_rect(-0.86, bar_y, 0.26, 0.08, -0.002, Color(0.23, 0.62, 0.2))
+	var start := _text("start", Vector3(-0.86, bar_y, 0.002), pc, 0.0018)
+	start.modulate = Color.WHITE
+	_clickable(-0.86, bar_y, 0.26, 0.08, "page", "CMD")
+	task_button = _rect(-0.42, bar_y, 0.5, 0.06, -0.002, Color(0.25, 0.5, 0.95))
+	task_label = _screen_label(Vector3(-0.65, bar_y + 0.022, 0.003), pc, 0.0012)
+	_clickable(-0.42, bar_y, 0.5, 0.06, "togglewin", null)
+	_rect(0.9, bar_y, 0.2, 0.08, -0.002, Color(0.1, 0.3, 0.7))
+	clock_label = _text("", Vector3(0.9, bar_y, 0.002), pc, 0.0013)
+	# icons in two columns, each with its name underneath
 	for i in PAGES.size():
-		var y := 1.605 - i * 0.096
-		_rect(-0.745, y, 0.055, 0.055, -0.006, icon_colours[i])
-		var label := _screen_label(Vector3(-0.71, y + 0.02, 0.004), pc, 0.00112)
+		var at := _icon_pos(i)
+		_draw_icon(i, at)
+		var label := _screen_label(Vector3(at.x, at.y - 0.065, -0.006), pc, 0.00105)
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.text = ICONS[i]
 		label.outline_size = 6
-		_clickable(-0.65, y, 0.3, 0.09, "page", PAGES[i])
-	# the open window
-	_rect(0.15, 1.265, 1.27, 0.73, -0.008, Color(0.05, 0.3, 0.86))
-	window_back = _rect(0.15, 1.228, 1.24, 0.64, -0.002, Color(0.93, 0.92, 0.86))
-	window_title = _screen_label(Vector3(-0.46, 1.622, 0.006), pc, 0.0017)
-	_rect(0.735, 1.59, 0.07, 0.06, 0.0, Color(0.86, 0.26, 0.17))
-	_text("X", Vector3(0.735, 1.59, 0.008), pc, 0.0016)
-	_clickable(0.735, 1.59, 0.08, 0.07, "page", "ROOM")
-	screen_text = _screen_label(Vector3(-0.45, 1.53, 0.006), pc, 0.00155, Color.BLACK)
+		_clickable(at.x, at.y - 0.02, 0.2, 0.19, "page", PAGES[i])
+	# the window: it can be dragged by its title bar and closed with the X
+	win = Node3D.new()
+	win.position = Vector3(win_at.x, win_at.y, 0.0)
+	pc.add_child(win)
+	_rect(0, 0, WIN_W, WIN_H, 0.0, Color(0.05, 0.3, 0.86), win)
+	_rect(0, WIN_H / 2.0 - 0.03, WIN_W - 0.02, 0.05, 0.002, Color(0.2, 0.45, 0.95), win)
+	window_back = _rect(0, -0.03, WIN_W - 0.03, WIN_H - 0.09, 0.004, Color(0.93, 0.92, 0.86), win)
+	window_title = _screen_label(Vector3(-WIN_W / 2.0 + 0.04, WIN_H / 2.0 - 0.008, 0.006), win, 0.0016)
+	_rect(WIN_W / 2.0 - 0.04, WIN_H / 2.0 - 0.03, 0.05, 0.045, 0.004, Color(0.86, 0.26, 0.17), win)
+	_text("X", Vector3(WIN_W / 2.0 - 0.04, WIN_H / 2.0 - 0.03, 0.008), win, 0.0015)
+	screen_text = _screen_label(Vector3(-WIN_W / 2.0 + 0.04, WIN_H / 2.0 - 0.075, 0.008), win, 0.0013, Color.BLACK)
 	# mouse pointer
 	cursor = Node3D.new()
 	pc.add_child(cursor)
@@ -1441,16 +1839,17 @@ func _build_computer() -> void:
 	_move_cursor(cursor_at)
 
 	var board := Node3D.new()
-	board.position = Vector3(0, 0.43, 0.3)
+	board.position = Vector3(0, 0.45, 0.35)
 	board.rotation.x = deg_to_rad(-55)
 	pc.add_child(board)
-	_panel(board, Vector3(0.07, -0.07, -0.08), Vector3(2.16, 0.84, 0.08), beige)
-	var rows := ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"]
+	_panel(board, Vector3(0.07, -0.15, -0.08), Vector3(2.16, 1.0, 0.08), beige)
+	var rows := ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM", ".:/-_?=&%#"]
 	for r in rows.size():
 		for i in rows[r].length():
 			var key: String = rows[r][i]
-			_button(board, Vector3(-0.9 + i * 0.16 + r * 0.03, 0.23 - r * 0.155, 0), key, dark, "letter", key, 0.135)
-	_button(board, Vector3(-0.25, -0.39, 0), "SPACE", dark, "letter", " ", 0.8)
+			_button(board, Vector3(-0.9 + i * 0.16 + (r % 4) * 0.03, 0.23 - r * 0.155, 0), key, dark, "letter", key, 0.135)
+	_button(board, Vector3(-0.25, -0.545, 0), "SPACE", dark, "letter", " ", 0.8)
+	_button(board, Vector3(-0.8, -0.545, 0), "CAPS", Color(0.3, 0.3, 0.45), "caps", null, 0.22)
 	_button(board, Vector3(0.6, -0.08, 0), "DEL", Color(0.55, 0.12, 0.1), "delete", null, 0.18)
 	_button(board, Vector3(0.5, -0.235, 0), "ENTER", Color(0.1, 0.4, 0.15), "enter", null, 0.3)
 	for i in 3:
@@ -1460,7 +1859,7 @@ func _build_computer() -> void:
 
 	# mouse and mouse pad
 	pad = Node3D.new()
-	pad.position = Vector3(1.45, 0.45, 0.3)
+	pad.position = Vector3(1.55, 0.45, 0.35)
 	pad.rotation.x = deg_to_rad(-55)
 	pc.add_child(pad)
 	_panel(pad, Vector3(0, 0, -0.04), Vector3(0.55, 0.45, 0.03), Color(0.1, 0.25, 0.65))
@@ -1490,7 +1889,10 @@ func _check_buttons() -> void:
 		if not node.is_visible_in_tree():
 			b.down = [false, false]
 			continue
+		var on_mods := mod_menu.is_ancestor_of(node)
 		for i in 2:
+			if i == 0 and on_mods:
+				continue          # the menu rides on the left hand
 			var local: Vector3 = node.to_local(hands[i].global_position)
 			var half: Vector3 = b.half
 			var touching := hands[i].visible and absf(local.x) < half.x and absf(local.y) < half.y and absf(local.z) < 0.13
@@ -1675,8 +2077,9 @@ func _move_player(delta: float) -> void:
 	var stroke := Vector3.ZERO
 	var touching := 0
 	# in the water once your head is under; stay in it until you are well clear (treading water)
-	var wet: bool = area == Area.SHORE and head.y < (WATER_Y + 0.6 if swimming else WATER_Y + 0.15)
-	var wading: bool = area == Area.SHORE and not wet and head.y - 0.9 < WATER_Y
+	var level := _water_level(head)
+	var wet: bool = level > -500.0 and head.y < (level + 0.6 if swimming else level + 0.15)
+	var wading: bool = level > -500.0 and not wet and head.y - 0.9 < level
 	if wet != swimming:
 		swimming = wet
 		if swimming:
@@ -1684,7 +2087,7 @@ func _move_player(delta: float) -> void:
 			player.velocity *= 0.4
 			recent.clear()
 		_sky()
-	tint.visible = area == Area.SHORE and head.y < WATER_Y
+	tint.visible = level > -500.0 and head.y < level
 	for i in 2:
 		var input := {}
 		var offset := Vector3.ZERO
@@ -1722,12 +2125,19 @@ func _move_player(delta: float) -> void:
 			hands[i].global_basis = input.basis
 			_curl(hands[i], input.trigger, input.grip)
 			trigger[i] = input.trigger
+			grips[i] = input.grip
 		var target := head + offset * reach_scale
 		# paddling: a paw pulled through the water pushes you the other way
-		if (swimming or wading) and target.y < WATER_Y + 0.1:
+		if (swimming or wading) and target.y < level + 0.1:
 			var rel := target - origin.global_position
 			if swim_last[i] != null:
-				stroke += (swim_last[i] as Vector3) - rel
+				# only the palm pushing the water counts: moving along the way the pad faces.
+				# Pulling the paw back (recovery) or sweeping it sideways does nothing
+				var sweep: Vector3 = rel - (swim_last[i] as Vector3)
+				var pad: Vector3 = -hands[i].global_basis.y.normalized()
+				var along := sweep.dot(pad)
+				if along > 0.004 and sweep.length() / delta > 0.3:
+					stroke -= pad * along
 			swim_last[i] = rel
 		else:
 			swim_last[i] = null
@@ -1771,7 +2181,7 @@ func _move_player(delta: float) -> void:
 			recent.clear()
 		if swimming or wading:
 			if stroke.length() < 0.6:
-				player.velocity += stroke * SWIM_PUSH
+				player.velocity += stroke * SWIM_PUSH * (2.0 if swim_fast else 1.0)
 			player.velocity *= exp(-(1.2 if swimming else 1.6) * delta)
 			if swimming:
 				# floats: sinks very slowly, and a paw sweep up or down moves you up or down
@@ -1797,6 +2207,17 @@ func _move_player(delta: float) -> void:
 		planted = [null, null]
 		recent.clear()
 
+func _in_pool(p: Vector3) -> bool:
+	return p.x > POOL_X0 and p.x < POOL_X1 and p.z > POOL_Z0 and p.z < POOL_Z1 and p.y < 40.0
+
+# the height of the water under a point, or far below when there is none
+func _water_level(p: Vector3) -> float:
+	if p.z > 200.0 and p.y < 40.0:
+		return WATER_Y
+	if _in_pool(p):
+		return POOL_Y
+	return -1000.0
+
 func _in_bounds(p: Vector3) -> bool:
 	if p.z > 200.0 and p.y < 40.0:
 		return absf(p.x) < 44.0 and p.z > BEACH.z - 29.0 and p.z < BEACH.z + 79.0 and p.y > -6.0 and p.y < 24.0
@@ -1808,7 +2229,7 @@ func _in_bounds(p: Vector3) -> bool:
 		return absf(p.x) < 6.1 and absf(p.z) < 11.1 and p.y > SKY.y - 1.0 and p.y < SKY.y + 8.1
 	if p.x < -ARENA + 0.6 and p.y > HIGH - 1.0:
 		return p.x > -ARENA - CITY_LONG + 0.4 and absf(p.z) < CITY_HALF - 0.4 and p.y < HIGH + 12.1
-	return absf(p.x) < ARENA - 0.4 and absf(p.z) < ARENA - 0.4 and p.y > -1.0 and p.y < CEILING + 0.1
+	return absf(p.x) < ARENA - 0.4 and absf(p.z) < ARENA - 0.4 and p.y > (POOL_FLOOR - 1.0 if _in_pool(p) else -1.0) and p.y < CEILING + 0.1
 
 func _area() -> Area:
 	var p := camera.global_position
@@ -1939,6 +2360,18 @@ func _item(title: String) -> Node3D:
 			middle = Vector3(0, 0.28, -0.22)
 			_panel(root, Vector3(0, 0.28, -0.22), Vector3(0.22, 0.28, 0.1), Color(0.2, 0.55, 0.3))
 			_panel(root, Vector3(0, 0.37, -0.22), Vector3(0.23, 0.1, 0.11), Color(0.15, 0.4, 0.22))
+		"ADMIN":
+			# a gold crown-badge with a floating label that always faces you
+			var gold_glow := _glow(Color(1.0, 0.8, 0.2))
+			_cone(0.2, 0.2, 0.03, gold_glow, Vector3(0, 0.99, 0.02), root)
+			for k in 5:
+				var a := k * TAU / 5.0
+				_cone(0.04, 0.0, 0.14, gold_glow, Vector3(sin(a) * 0.17, 1.08, 0.02 + cos(a) * 0.17), root)
+			var tag := _text("ADMIN", Vector3(0, 1.28, 0.02), root, 0.0035)
+			tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			tag.modulate = Color(1.0, 0.75, 0.15)
+			tag.outline_modulate = Color(0.5, 0.05, 0.05)
+			tag.outline_size = 14
 	root.set_meta("middle", middle)
 	return root
 
@@ -1951,7 +2384,7 @@ func _dress(cat: Node3D, items: Array) -> void:
 	gear.name = "Gear"
 	cat.add_child(gear)
 	for title in items:
-		if title in ITEMS:
+		if title in ITEMS or title == "ADMIN":
 			gear.add_child(_item(title))
 
 func _critter(material: Material) -> Node3D:
@@ -2251,7 +2684,16 @@ func _tagged() -> void:
 func _survivors() -> int:
 	return bot_it.slice(0, _active()).count(false) + (0 if player_it else 1)
 
+func _score_tag() -> void:
+	tags_total += 1
+	_apply_settings()
+	if online:
+		net.send({"t": "score", "tags": tags_total})
+
 func _end_round(words: String) -> void:
+	rounds_played += 1
+	if (words == "SURVIVORS WIN!" and not player_it) or (words == "EVERYONE IS INFECTED!" and player_it):
+		rounds_won += 1
 	result = words
 	result_time = 6.0
 
@@ -2302,6 +2744,7 @@ func _check_tags(delta: float) -> void:
 				if hand.visible and near.distance_to(hand.global_position) < 0.5:
 					bot_it[i] = true
 					player_it = infection
+					_score_tag()
 					_finish_tag(infection)
 					return
 		if bot_it[i]:
@@ -2683,6 +3126,8 @@ func _on_message(m: Dictionary) -> void:
 			online = true
 			net_note = ""
 			my_id = int(m.id)
+			if tags_total > 0:
+				net.send({"t": "score", "tags": tags_total})
 			host_id = int(m.host)
 			for peer in m.peers:
 				_add_remote(peer)
@@ -2700,6 +3145,9 @@ func _on_message(m: Dictionary) -> void:
 			in_round = bool(m.on)
 			var chosen: Array = m.it.map(func(v): return int(v))
 			_set_it(chosen)
+		"board":
+			board_top = m.get("top", [])
+			_board_text()
 		"mod":
 			moderator = bool(m.ok)
 			_say("Moderator: yes" if moderator else "Wrong key.")
@@ -2789,6 +3237,8 @@ func _online_tags(delta: float) -> void:
 				var body: Vector3 = people[prey][0] + Vector3.DOWN * 0.3
 				if people[hunter].any(func(at): return at.distance_to(body) < 0.6):
 					chosen.append(prey)
+					if hunter == my_id:
+						_score_tag()
 					if MODES[mode] == "TAG":
 						chosen.erase(hunter)
 					cooldown = 1.0 if MODES[mode] == "INFECTION" else 3.0
@@ -2804,20 +3254,88 @@ func _online_tags(delta: float) -> void:
 func _build_mod_menu() -> void:
 	mod_menu = Node3D.new()
 	mod_menu.visible = false
+	mod_menu.scale = Vector3.ONE * 0.5
 	add_child(mod_menu)
-	_panel(mod_menu, Vector3(0, 0.08, -0.06), Vector3(1.5, 1.5, 0.02), Color(0.1, 0.08, 0.16))
-	mod_status = _text("", Vector3(0, 0.62, 0), mod_menu, 0.0016)
-	var entries := [["FLY", "fly"], ["SPEED", "speed"], ["LOW GRAVITY", "gravity"],
-		["LONG ARMS", "arms"], ["JUMP BOOST", "jump"], ["RAINBOW", "rainbow"],
-		["KICK GUN", "kick"], ["BAN GUN", "ban"], ["NO GUN", "nogun"],
-		["FREEZE BOTS", "freeze"], ["BOTS +5", "bots"], ["CLEAR BOTS", "nobots"],
-		["TAG ME", "tagme"], ["UNTAG ME", "untag"], ["ALL CATS", "cats"],
-		["GO FOREST", "forest"], ["GO CITY", "city"], ["GO BEACH", "beach"],
-		["DEV ROOM", "room"], ["CLOSE", "close"]]
-	for i in entries.size():
-		var colour_of := Color(0.55, 0.15, 0.15) if entries[i][1] in ["kick", "ban"] else Color(0.2, 0.25, 0.45)
-		_button(mod_menu, Vector3(-0.48 + (i % 3) * 0.48, 0.55 - (i / 3) * 0.17, 0), entries[i][0], colour_of, "mod", entries[i][1], 0.44)
-		mod_buttons[entries[i][1]] = [buttons.back().node, colour_of]
+	_panel(mod_menu, Vector3(0, 0.0, -0.06), Vector3(1.5, 1.5, 0.02), Color(0.1, 0.08, 0.16))
+	mod_status = _text("", Vector3(0, 0.45, 0), mod_menu, 0.0016)
+	var tabs := ["MOVE", "PLAYERS", "WORLD", "FUN"]
+	var pages := [
+		[["FLY", "fly"], ["SPEED", "speed"], ["LOW GRAVITY", "gravity"], ["LONG ARMS", "arms"], ["JUMP BOOST", "jump"], ["SWIM FAST", "swimfast"]],
+		[["KICK GUN", "kick"], ["BAN GUN", "ban"], ["NO GUN", "nogun"], ["TAG ME", "tagme"], ["UNTAG ME", "untag"], ["ALL CATS", "cats"]],
+		[["GO FOREST", "forest"], ["GO CITY", "city"], ["GO BEACH", "beach"], ["DEV ROOM", "room"], ["GO GAZEBO", "gazebo"], ["GO POOL", "pool"]],
+		[["RAINBOW", "rainbow"], ["BOTS +5", "bots"], ["CLEAR BOTS", "nobots"], ["FREEZE BOTS", "freeze"]]]
+	for t in tabs.size():
+		_button(mod_menu, Vector3(-0.54 + t * 0.36, 0.62, 0), tabs[t], Color(0.35, 0.2, 0.55), "modtab", t, 0.33)
+		var page := Node3D.new()
+		page.visible = t == 0
+		mod_menu.add_child(page)
+		mod_pages.append(page)
+		for i in pages[t].size():
+			var colour_of := Color(0.55, 0.15, 0.15) if pages[t][i][1] in ["kick", "ban"] else Color(0.2, 0.25, 0.45)
+			_button(page, Vector3(-0.48 + (i % 3) * 0.48, 0.28 - (i / 3) * 0.17, 0), pages[t][i][0], colour_of, "mod", pages[t][i][1], 0.44)
+			mod_buttons[pages[t][i][1]] = [buttons.back().node, colour_of]
+	_button(mod_menu, Vector3(0, -0.6, 0), "CLOSE", Color(0.5, 0.15, 0.15), "mod", "close", 0.44)
+
+func _mod_tab(t: int) -> void:
+	for i in mod_pages.size():
+		mod_pages[i].visible = i == t
+
+# the 11 character id inside any kind of youtube link
+func _video_id(text: String) -> String:
+	var pattern := RegEx.new()
+	pattern.compile("(?:v=|youtu\\.be/|shorts/|embed/|live/)([A-Za-z0-9_-]{11})")
+	var found := pattern.search(text)
+	if found:
+		return found.get_string(1)
+	var bare := RegEx.new()
+	bare.compile("^[A-Za-z0-9_-]{11}$")
+	return text if bare.search(text) else ""
+
+func _load_tv(id: String) -> void:
+	tv_id = id
+	tv_title = ""
+	tv_label.text = "LOADING..."
+	_say("TV: loading...")
+	var picture := HTTPRequest.new()
+	add_child(picture)
+	picture.request_completed.connect(func(result, status, _h, body):
+		picture.queue_free()
+		if tv_id != id:
+			return
+		var image := Image.new()
+		if result == HTTPRequest.RESULT_SUCCESS and status == 200 and image.load_jpg_from_buffer(body) == OK:
+			var material := StandardMaterial3D.new()
+			material.albedo_texture = ImageTexture.create_from_image(image)
+			material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			tv_screen.material_override = material
+			tv_label.text = tv_title if tv_title != "" else "VIDEO READY"
+			tv_label.position = Vector3(0, 1.3, -6.3)
+			_say("TV ready: go to the dev room TV and press OPEN IN BROWSER.")
+		else:
+			tv_label.text = "COULD NOT LOAD THAT VIDEO\nOPEN IN BROWSER STILL WORKS"
+			tv_label.position = Vector3(0, 2.1, -6.31)
+			_say("TV: could not load the thumbnail (check the link / internet).")
+	)
+	picture.request("https://i.ytimg.com/vi/%s/hqdefault.jpg" % id)
+	var names := HTTPRequest.new()
+	add_child(names)
+	names.request_completed.connect(func(result, status, _h, body):
+		names.queue_free()
+		var data: Variant = JSON.parse_string(body.get_string_from_utf8()) if result == HTTPRequest.RESULT_SUCCESS and status == 200 else null
+		if tv_id == id and data is Dictionary and data.has("title"):
+			tv_title = str(data.title)
+			if tv_screen.material_override is StandardMaterial3D and (tv_screen.material_override as StandardMaterial3D).albedo_texture:
+				tv_label.text = tv_title
+	)
+	names.request("https://www.youtube.com/oembed?format=json&url=" + ("https://www.youtube.com/watch?v=" + id).uri_encode())
+
+func _enter_dev() -> void:
+	developer = true
+	if not "ADMIN" in owned:
+		owned.append("ADMIN")
+	_say("Mod menu: press Y, or type MODS")
+	_apply_settings()
+	_teleport(DEV_AT + Vector3(0, 0.75, 0))
 
 func _toggle_mods() -> void:
 	mod_menu.visible = developer and not mod_menu.visible
@@ -2825,18 +3343,18 @@ func _toggle_mods() -> void:
 		var ahead := -camera.global_basis.z
 		ahead.y = 0
 		ahead = ahead.normalized() if ahead.length() > 0.01 else Vector3.FORWARD
-		mod_menu.global_position = camera.global_position + ahead * 0.75 + Vector3.DOWN * 0.15
+		mod_menu.global_position = camera.global_position + ahead * 0.6 + Vector3.DOWN * 0.1
 		mod_menu.rotation.y = atan2(-ahead.x, -ahead.z)
 		_mod_text()
 
 func _mod_text() -> void:
 	var flags := PackedStringArray()
 	for pair in [["fly", fly], ["speed", super_speed], ["low-g", low_gravity], ["arms", arm_length > ARM_LENGTH],
-			["jump", jump_boost], ["rainbow", rainbow], ["frozen", bots_frozen]]:
+			["jump", jump_boost], ["rainbow", rainbow], ["frozen", bots_frozen], ["swim", swim_fast]]:
 		if pair[1]:
 			flags.append(pair[0])
 	var on := {"fly": fly, "speed": super_speed, "gravity": low_gravity, "arms": arm_length > ARM_LENGTH, "jump": jump_boost,
-		"rainbow": rainbow, "freeze": bots_frozen, "kick": gun == "kick", "ban": gun == "ban", "nogun": gun == ""}
+		"rainbow": rainbow, "freeze": bots_frozen, "swimfast": swim_fast, "kick": gun == "kick", "ban": gun == "ban", "nogun": gun == ""}
 	for key in on:
 		mod_buttons[key][0].material_override = _material(Color(0.1, 0.65, 0.25) if on[key] else mod_buttons[key][1])
 	mod_status.text = "MOD MENU (Y to close)   on: %s\ngun: %s (trigger to shoot)" % [", ".join(flags) if not flags.is_empty() else "nothing", gun.to_upper() if gun else "none"]
@@ -2853,6 +3371,9 @@ func _mod(what: String) -> void:
 		"room": _teleport(DEV_AT + Vector3(0, 0.75, 0))
 		"arms": arm_length = 2.6 if arm_length <= ARM_LENGTH else ARM_LENGTH
 		"jump": jump_boost = not jump_boost
+		"swimfast": swim_fast = not swim_fast
+		"gazebo": _teleport(GAZEBO_AT + Vector3(0, 0.9, 1.0))
+		"pool": _teleport(Vector3(POOL_X0 - 2.0, 0.75, (POOL_Z0 + POOL_Z1) / 2.0))
 		"rainbow":
 			rainbow = not rainbow
 			_paint()
@@ -2869,6 +3390,7 @@ func _mod(what: String) -> void:
 			_paint()
 		"cats":
 			owned = ITEMS.duplicate()
+			owned.append("ADMIN")
 			_apply_settings()
 		"forest", "city", "beach": _press("goto", what)
 		"close": mod_menu.visible = false
@@ -2907,8 +3429,115 @@ func _shoot(from: Vector3, way: Vector3) -> void:
 		bot_skins.remove_at(hit_bot)
 		bot_it.remove_at(hit_bot)
 
+func _in_dev_room() -> bool:
+	var y := camera.global_position.y
+	return y > 55.0 and y < 85.0
+
+func _food_shown(f: Dictionary) -> bool:
+	return fridge_open or not f.home_now
+
+func _update_foods(delta: float) -> void:
+	var space := get_world_3d().direct_space_state
+	var mouth := camera.global_position + camera.global_basis.y * -0.12 + camera.global_basis.z * -0.1
+	for f in foods:
+		var node: Node3D = f.node
+		node.visible = _food_shown(f)
+		if not node.visible:
+			continue
+		if f.held >= 0:
+			var hand: Node3D = hands[f.held]
+			if grips[f.held] < 0.4 or not hand.visible:
+				f.speed = ((hand.global_position - f.last) / maxf(delta, 0.001)).limit_length(4.0) if f.has("last") else Vector3.ZERO
+				f.held = -1
+				f.rest = 0.0
+			else:
+				f["last"] = node.global_position
+				node.global_position = hand.global_position
+				if node.global_position.distance_to(mouth) < 0.22:
+					foods_eaten += 1
+					_play("munch", mouth)
+					_buzz(0, 0.6, 0.1)
+					_buzz(1, 0.6, 0.1)
+					food_note = 2.5
+					food_text = "YUM! %s" % f.name
+					hud.text = food_text
+					f.held = -1
+					f.home_now = true
+					node.global_position = dev_room.to_global(f.home)
+					node.visible = fridge_open
+				continue
+		# free: fall, then rest where it lands and go home after a while
+		var here := node.global_position
+		if not f.home_now:
+			f.speed.y -= GRAVITY * delta
+			var to: Vector3 = here + f.speed * delta
+			var local := dev_room.to_local(to)
+			local.x = clampf(local.x, -6.3, 6.3)
+			local.z = clampf(local.z, -6.3, 6.3)
+			to = dev_room.to_global(local)
+			var hit := _ray(space, here + Vector3.UP * 0.1, to + Vector3.DOWN * 0.06)
+			if hit.is_empty():
+				node.global_position = to
+				f.rest = 0.0
+			else:
+				node.global_position = hit.position + Vector3.UP * 0.06
+				f.speed = Vector3.ZERO
+				f.rest += delta
+				if f.rest > 20.0:
+					f.home_now = true
+					node.global_position = dev_room.to_global(f.home)
+					node.visible = fridge_open
+		# pick up with the grip
+		for i in 2:
+			if hands[i].visible and grips[i] > 0.6 and node.visible and f.held < 0 and not foods.any(func(o): return o.held == i) \
+					and hands[i].global_position.distance_to(node.global_position) < 0.22:
+				f.held = i
+				f.home_now = false
+				_buzz(i, 0.4, 0.05)
+	if food_note > 0.0:
+		food_note -= delta
+		if food_note > 0.0 and hud.text == "":
+			hud.text = food_text
+
+func _board_text() -> void:
+	if board_label == null:
+		return
+	var lines := PackedStringArray()
+	if online and not board_top.is_empty():
+		lines.append("TOP TAGGERS (ONLINE)")
+		for i in mini(board_top.size(), 8):
+			lines.append("%d. %s   %d" % [i + 1, str(board_top[i][0]), int(board_top[i][1])])
+	else:
+		lines.append("YOUR STATS")
+		lines.append("Tags: %d" % tags_total)
+		lines.append("Rounds won: %d" % rounds_won)
+		lines.append("Rounds played: %d" % rounds_played)
+		lines.append("")
+		lines.append("Go online to see the\nbest taggers" if not online else "Nobody on the board yet")
+	board_label.text = "\n".join(lines)
+
+func _board(delta: float) -> void:
+	if board_label == null or area != Area.FOREST:
+		return
+	if camera.global_position.distance_to(GAZEBO_AT) > 30.0:
+		return
+	board_clock -= delta
+	if board_clock <= 0.0:
+		board_clock = 6.0
+		if online:
+			net.send({"t": "board"})
+		_board_text()
+
 func _check_mods() -> void:
+	if _in_dev_room():
+		_update_foods(get_physics_process_delta_time())
+	_board(get_physics_process_delta_time())
 	_check_stand_sliders()
+	if mod_menu.visible and hands[0].visible:
+		var above := hands[0].global_position + Vector3(0, 0.42, 0)
+		var toward := camera.global_position - above
+		mod_menu.global_position = above
+		mod_menu.rotation.y = atan2(toward.x, toward.z)
 	if rainbow and not player_it:
 		skin.albedo_color = Color.from_hsv(fmod(Time.get_ticks_msec() / 2500.0, 1.0), 0.85, 1.0)
 	var menu_button := controllers[0].is_button_pressed("by_button")
