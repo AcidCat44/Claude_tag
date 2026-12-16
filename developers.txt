@@ -1,1 +1,3 @@
+# Claude Tag developer whitelist.
+# One PLAYER CODE per line (shown on the stump PC, ROOM page).
 73YLAX

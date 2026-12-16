@@ -1016,9 +1016,9 @@ func _sky() -> void:
 	var density := 0.015
 	var ambient := Color(0.55, 0.6, 0.62)
 	if area == Area.SHORE:
-		colour = Color(0.45, 0.74, 0.96)
-		density = 0.003
-		ambient = Color(0.8, 0.82, 0.82)
+		colour = Color(0.78, 0.88, 0.97)
+		density = 0.002
+		ambient = Color(0.95, 0.95, 1.0)
 	if swimming:
 		colour = Color(0.08, 0.38, 0.55)
 		density = 0.09
@@ -1755,7 +1755,21 @@ func _deck(x0: float, x1: float, z0: float, z1: float, holes: Array, c: Color) -
 			from = g[1]
 
 # a giant slide through a list of points: a chute with side walls, and a push zone for the player
-func _water_slide(points: Array, c: Color) -> void:
+# points wandering from a to b in sweeping S-bends
+func _serpentine(a: Vector3, b: Vector3, amp: float, periods: float, steps: int, one_sided := false) -> Array:
+	var pts := []
+	var main := Vector3(b.x - a.x, 0, b.z - a.z)
+	var side := main.cross(Vector3.UP).normalized()
+	for k in steps + 1:
+		var f := float(k) / steps
+		var env := smoothstep(0.0, 0.15, f) * smoothstep(0.0, 0.15, 1.0 - f)
+		var wave := sin(f * TAU * periods)
+		if one_sided:
+			wave = 0.5 - 0.5 * cos(f * TAU * periods)
+		pts.append(a.lerp(b, f) + side * wave * amp * env)
+	return pts
+
+func _water_slide(points: Array, c: Color, posts := true) -> void:
 	for k in points.size() - 1:
 		var a: Vector3 = points[k]
 		var b: Vector3 = points[k + 1]
@@ -1766,8 +1780,10 @@ func _water_slide(points: Array, c: Color) -> void:
 		for s in [-1.0, 1.0]:
 			_slab(a + side * s * 1.5 + Vector3.UP * 0.5, more + side * s * 1.5 + Vector3.UP * 0.5, 0.2, 0.6, c.lightened(0.3))
 		slide_segs.append([a + build_root.position, b + build_root.position])
-		if a.y > 4.0 and k % 2 == 0:
-			_trunk(Vector3(a.x, 0, a.z), 0.3, a.y - 0.45, Color(0.85, 0.85, 0.9))
+		if posts and a.y > 4.0 and k % 3 == 0:
+			var out := a + side * 2.4
+			_trunk(Vector3(out.x, 0, out.z), 0.25, a.y - 0.3, Color(0.85, 0.85, 0.9))
+			_rope(a + Vector3.DOWN * 0.3, Vector3(out.x, a.y - 0.3, out.z), 0.2, Color(0.8, 0.8, 0.85))
 
 func _palm(at: Vector3) -> void:
 	_trunk(at, 0.18, 4.5, Color(0.5, 0.36, 0.2))
@@ -1808,12 +1824,21 @@ func _build_beach() -> void:
 		_block(Vector3(side * 41.0, -2.5, 30.0), Vector3(14, 1, 16), Color(0.4, 0.75, 0.85), 0.0, "rock")
 	for p in PARK_POOLS:
 		_water_box(p)
+	# a huge indoor hall: walls, a roof with skylights and steel trusses
+	var hall := Color(0.62, 0.78, 0.9)
 	for side in [-1.0, 1.0]:
-		_barrier(Vector3(side * 59.0, 12, 16), Vector3(1, 40, 120))
-	_barrier(Vector3(0, 12, -43.0), Vector3(120, 40, 1))
-	_barrier(Vector3(0, 12, 75.0), Vector3(120, 40, 1))
-	_barrier(Vector3(0, 27.5, 16), Vector3(120, 1, 120))
-	_ball(5.0, _flat(Color(1.0, 0.95, 0.6)), Vector3(10, 60, 250), room)
+		_block(Vector3(side * 59.5, 14, 16), Vector3(1, 28, 120), hall, 0.0, "rock")
+	_block(Vector3(0, 14, -43.5), Vector3(120, 28, 1), hall, 0.0, "rock")
+	_block(Vector3(0, 14, 75.5), Vector3(120, 28, 1), hall, 0.0, "rock")
+	_block(Vector3(0, 28.0, 16), Vector3(120, 1, 120), Color(0.85, 0.9, 0.95), 0.0, "rock")
+	for k in 9:
+		_panel(room, Vector3(-48.0 + k * 12.0, 27.3, 16), Vector3(0.5, 0.5, 117.0), Color(0.3, 0.33, 0.4))
+		_neon(Vector3(-48.0 + k * 12.0, 27.4, 16), Vector3(3.0, 0.1, 100.0), Color(1.0, 0.98, 0.9))
+	for k in 5:
+		_panel(room, Vector3(0, 27.3, -36.0 + k * 27.0), Vector3(117.0, 0.5, 0.5), Color(0.3, 0.33, 0.4))
+	for k in 6:
+		_neon(Vector3(-58.8, 6.0, -36.0 + k * 22.0), Vector3(0.1, 0.5, 8.0), Color(0.2, 0.9, 1.0) if k % 2 == 0 else Color(1.0, 0.3, 0.7))
+		_neon(Vector3(58.8, 6.0, -36.0 + k * 22.0), Vector3(0.1, 0.5, 8.0), Color(1.0, 0.3, 0.7) if k % 2 == 0 else Color(0.2, 0.9, 1.0))
 
 	# the slide tower
 	_block(Vector3(0, 14.8, -34.0), Vector3(12, 0.4, 12), Color(0.85, 0.85, 0.9), 0.0, "rock")
@@ -1825,9 +1850,24 @@ func _build_beach() -> void:
 	_block(Vector3(3.5, 15.6, -28.1), Vector3(5.0, 1.2, 0.2), Color(0.5, 0.8, 1.0))
 	_slab(Vector3(-3.0, 0.0, 20.0), Vector3(-3.0, 15.0, -28.0), 3.4, 0.5, Color(0.55, 0.6, 0.8))
 	_sign("CLIMB THE RAMP TO THE SLIDES", Vector3(-3.0, 2.2, 18.0), 0.0, 0.004)
-	_water_slide([Vector3(-6.0, 15.0, -34.0), Vector3(-22.0, 10.5, -24.0), Vector3(-36.0, 6.0, -8.0), Vector3(-41.0, 2.5, 10.0), Vector3(-41.0, 0.9, 27.0)], Color(0.9, 0.25, 0.25))
-	_water_slide([Vector3(6.0, 15.0, -34.0), Vector3(22.0, 10.5, -24.0), Vector3(36.0, 6.0, -8.0), Vector3(41.0, 2.5, 10.0), Vector3(41.0, 0.9, 27.0)], Color(0.25, 0.45, 0.95))
-	_water_slide([Vector3(2.5, 15.0, -28.0), Vector3(2.5, 11.0, -14.0), Vector3(2.5, 6.0, 2.0), Vector3(2.5, 2.0, 18.0), Vector3(2.5, 1.0, 34.0)], Color(0.25, 0.8, 0.4))
+	# red: long S-bends west. blue: a corkscrew east. green: zig-zags straight down into the lagoon
+	var red := _serpentine(Vector3(-6.0, 15.0, -34.0), Vector3(-41.0, 2.5, 18.0), 7.0, 1.5, 30)
+	red.append(Vector3(-41.0, 0.9, 27.0))
+	_water_slide(red, Color(0.9, 0.25, 0.25))
+	var blue := [Vector3(6.0, 15.0, -34.0)]
+	var spin := Vector3(21.0, 0, -14.0)
+	for k in 49:
+		var f := k / 48.0
+		var ang := PI - f * TAU * 2.0
+		blue.append(spin + Vector3(cos(ang) * 7.5, 14.0 - f * 10.0, sin(ang) * 7.5))
+	blue.append_array([Vector3(15.0, 3.4, -6.0), Vector3(22.0, 2.6, 6.0), Vector3(32.0, 1.6, 16.0), Vector3(41.0, 0.9, 27.0)])
+	_water_slide(blue, Color(0.25, 0.45, 0.95), false)
+	_trunk(spin, 1.0, 14.0, Color(0.85, 0.85, 0.9))
+	for k in 8:
+		var ang := k * TAU / 8.0
+		_trunk(spin + Vector3(cos(ang) * 10.0, 0, sin(ang) * 10.0), 0.25, 14.0 - k * 0.6, Color(0.85, 0.85, 0.9))
+	var green := _serpentine(Vector3(2.5, 15.0, -28.0), Vector3(2.5, 1.0, 34.0), -6.0, 3.0, 40, true)
+	_water_slide(green, Color(0.25, 0.8, 0.4))
 	_sign("RED SLIDE", Vector3(-8.5, 17.0, -34.0), PI / 2.0, 0.006)
 	_sign("BLUE SLIDE", Vector3(8.5, 17.0, -34.0), -PI / 2.0, 0.006)
 	_sign("GREEN SLIDE", Vector3(2.5, 17.0, -26.0), PI, 0.006)
