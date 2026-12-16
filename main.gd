@@ -1829,18 +1829,18 @@ func _cove(room: Node3D) -> void:
 	var rocks := [Color(0.62, 0.5, 0.34), Color(0.5, 0.4, 0.28), Color(0.72, 0.6, 0.42), Color(0.56, 0.45, 0.3)]
 	for k in 15:
 		var height := random.randf_range(6.0, 13.0)
-		_block(Vector3(-45.0 + k * 6.4, height / 2.0, -28.5 + random.randf_range(-0.6, 0.6)), Vector3(7.5, height, 3.8), rocks[k % 4], random.randf_range(-0.25, 0.25), "rock")
+		_block(Vector3(-45.0 + k * 6.4, height / 2.0, -28.5 + random.randf_range(-0.6, 0.6)), Vector3(7.5, height, 3.8), rocks[k % 4], random.randf_range(-0.25, 0.25), "grass")
 	for side in [-1.0, 1.0]:
 		for k in 5:
 			var height := random.randf_range(3.5, 9.0)
-			_block(Vector3(side * 41.5, height / 2.0, -22.0 + k * 6.0), Vector3(4.5, height, 7.0), rocks[(k + 1) % 4], random.randf_range(-0.2, 0.2), "rock")
+			_block(Vector3(side * 41.5, height / 2.0, -22.0 + k * 6.0), Vector3(4.5, height, 7.0), rocks[(k + 1) % 4], random.randf_range(-0.2, 0.2), "grass")
 	# terraces of grass climbing the cliff
 	for step in 5:
 		_block(Vector3(6.0 + step * 6.0, 1.2 + step * 1.4, -25.2 - step * 0.2), Vector3(5.0, 0.6, 3.0), Color(0.35, 0.6, 0.25), 0.0, "grass")
 	_block(Vector3(-24.0, 1.6, -24.0), Vector3(7.0, 0.7, 3.5), Color(0.35, 0.6, 0.25), 0.0, "grass")
 	_block(Vector3(-30.0, 3.4, -25.0), Vector3(6.0, 0.7, 3.0), Color(0.35, 0.6, 0.25), 0.0, "grass")
 	# the waterfall
-	_block(Vector3(-10.0, 7.5, -28.8), Vector3(6.0, 15.0, 3.5), rocks[2], 0.0, "rock")
+	_block(Vector3(-10.0, 7.5, -28.8), Vector3(6.0, 15.0, 3.5), rocks[2], 0.0, "grass")
 	var fall := StandardMaterial3D.new()
 	fall.albedo_color = Color(0.25, 0.75, 1.0, 0.75)
 	fall.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
