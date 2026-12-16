@@ -47,6 +47,10 @@ func run() -> void:
 	views["board"] = [game.GAZEBO_AT + Vector3(0, 1.8, 1.5), game.GAZEBO_AT + Vector3(0, 1.8, -2.4)]
 	views["beach2"] = [game.BEACH + Vector3(0, 6.0, -26.0), game.BEACH + Vector3(0, 2.0, 0.0)]
 	views["wreck"] = [game.BEACH + Vector3(-18.0, 5.0, 8.0), game.BEACH + Vector3(-30.0, 1.0, 24.0)]
+	views["mall"] = [Vector3(-game.ARENA - 3.0, h + 3.0, 0.0), Vector3(-game.ARENA - 30.0, h + 3.0, 2.0)]
+	views["storefront"] = [Vector3(-game.ARENA - 40.0, h + 2.0, 0.0), Vector3(-game.ARENA - 58.0, h + 2.5, 0.0)]
+	views["cove"] = [game.BEACH + Vector3(0, 8.0, 12.0), game.BEACH + Vector3(-5.0, 4.0, -26.0)]
+	views["ship"] = [game.BEACH + Vector3(0, 6.0, 8.0), game.BEACH + Vector3(-22.0, 4.0, 38.0)]
 	views["menu"] = [game.MENU_AT + Vector3(0, 1.0, 0.2), game.MENU_AT + Vector3(0, 0.95, -1.1)]
 	views["colour"] = [game.MENU_AT + Vector3(0, 1.0, 0.2), game.MENU_AT + Vector3(0, 0.95, -1.1)]
 	for title in views:

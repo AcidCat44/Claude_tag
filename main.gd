@@ -111,6 +111,7 @@ var stand_sliders: Array = []
 var mod_buttons := {}
 var mod_pages: Array = []
 var swim_fast := false
+var sun_light: DirectionalLight3D
 var dev_room: Node3D
 var tv_screen: MeshInstance3D
 var tv_label: Label3D
@@ -990,6 +991,13 @@ func _sky() -> void:
 	if swimming:
 		colour = Color(0.08, 0.38, 0.55)
 		density = 0.09
+	if area == Area.CITY:
+		# the city is a night-time atrium under a glass roof full of stars
+		colour = Color(0.015, 0.02, 0.07)
+		density = 0.010
+		ambient = Color(0.32, 0.34, 0.52)
+	if sun_light:
+		sun_light.light_energy = 0.3 if area == Area.CITY else 0.9
 	sky.background_color = colour
 	sky.fog_light_color = colour
 	sky.fog_density = density
@@ -997,6 +1005,7 @@ func _sky() -> void:
 
 func _build_world() -> void:
 	var sun := DirectionalLight3D.new()
+	sun_light = sun
 	sun.rotation_degrees = Vector3(-55, 30, 0)
 	sun.light_energy = 0.9
 	add_child(sun)
@@ -1196,6 +1205,7 @@ func _build_city() -> void:
 		_block(Vector3(-ARENA, 0.5, 0) + spot, Vector3(1.1, 1.0, 1.1), Color(0.6, 0.42, 0.22))
 	_dress_city(centre)
 	_revamp_city()
+	_atrium(centre)
 	_build_store()
 
 # shops, benches, trees, a clock tower and a bridge: the busy plaza
@@ -1344,6 +1354,41 @@ func _revamp_city() -> void:
 	_panel(build_root, Vector3(-ARENA - 3.0, 1.7, -9.9), Vector3(2.4, 0.08, 1.5), Color(0.85, 0.2, 0.2))
 	_text("NEWS", Vector3(-ARENA - 3.0, 1.15, -9.37), build_root, 0.006)
 
+# glass roof trusses, stars, and two levels of balconies like the mall in the real city
+func _atrium(centre: float) -> void:
+	var steel := Color(0.14, 0.15, 0.2)
+	for k in 7:
+		var x := -ARENA - 3.0 - k * 5.2
+		_panel(build_root, Vector3(x, 12.0, 0), Vector3(0.3, 0.3, CITY_HALF * 2.0), steel)
+		_panel(build_root, Vector3(x, 11.4, -8.0), Vector3(0.2, 1.2, 0.2), steel)
+		_panel(build_root, Vector3(x, 11.4, 8.0), Vector3(0.2, 1.2, 0.2), steel)
+	for z in [-8.0, 0.0, 8.0]:
+		_panel(build_root, Vector3(centre, 12.0, z), Vector3(CITY_LONG, 0.3, 0.3), steel)
+	var glass := StandardMaterial3D.new()
+	glass.albedo_color = Color(0.4, 0.6, 0.9, 0.1)
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var pane := BoxMesh.new()
+	pane.size = Vector3(CITY_LONG - 1.0, 0.05, CITY_HALF * 2.0)
+	_mesh(pane, glass, Vector3(centre, 12.2, 0), build_root)
+	var random := RandomNumberGenerator.new()
+	random.seed = 5
+	for k in 160:
+		var tint := Color(0.85, 0.9, 1.0) if k % 5 else Color(1.0, 0.95, 0.7)
+		_ball(0.1, _glow(tint), Vector3(centre + random.randf_range(-40.0, 40.0), random.randf_range(16.0, 45.0), random.randf_range(-40.0, 40.0)), build_root)
+	# balconies: a first floor and a second floor running along both shop fronts
+	for side in [-1.0, 1.0]:
+		_block(Vector3(-ARENA - 30.0, 4.3, side * 10.3), Vector3(30.0, 0.2, 2.0), Color(0.3, 0.3, 0.36), 0.0, "rock")
+		_neon(Vector3(-ARENA - 30.0, 5.0, side * 9.4), Vector3(30.0, 0.05, 0.05), Color(0.2, 0.9, 1.0) if side < 0 else Color(1.0, 0.2, 0.6))
+		_block(Vector3(-ARENA - 30.0, 8.0, side * 10.6), Vector3(26.0, 0.2, 1.6), Color(0.3, 0.3, 0.36), 0.0, "rock")
+		_neon(Vector3(-ARENA - 30.0, 8.7, side * 9.9), Vector3(26.0, 0.05, 0.05), Color(1.0, 0.8, 0.2))
+		for k in 6:
+			_trunk(Vector3(-ARENA - 5.0 - k * 5.4, 0, side * 9.5), 0.1, 8.0, steel)
+		# ramps of steps up to each floor
+		for step in 8:
+			_block(Vector3(-ARENA - 3.2, 0.5 + step * 0.5, side * (4.6 + step * 0.35)), Vector3(1.6, 0.2, 0.9), Color(0.35, 0.35, 0.4))
+	_sign("MALL  FLOOR 1", Vector3(-ARENA - 6.0, 6.0, -9.4), 0.0, 0.004)
+	_sign("MALL  FLOOR 2", Vector3(-ARENA - 6.0, 9.6, 9.9), PI, 0.004)
+
 func _build_store() -> void:
 	var front := -ARENA - 22.0
 	var back := -ARENA - CITY_LONG + 0.5
@@ -1361,9 +1406,30 @@ func _build_store() -> void:
 	name_board.position = Vector3(front + 0.32, 3.7, 0)
 	name_board.rotation.y = PI / 2.0
 	build_root.add_child(name_board)
-	_panel(name_board, Vector3.ZERO, Vector3(7.4, 1.25, 0.08), Color(0.95, 0.8, 0.25))
-	_panel(name_board, Vector3(0, 0, 0.03), Vector3(7.1, 1.0, 0.06), Color(0.12, 0.08, 0.2))
-	_text("NICE KITTEN STORE", Vector3(0, 0, 0.08), name_board, 0.0115)
+	var pink := Color(1.0, 0.15, 0.65)
+	_panel(name_board, Vector3.ZERO, Vector3(7.4, 1.25, 0.08), Color(0.05, 0.03, 0.08))
+	for edge in [Vector3(0, 0.6, 0.06), Vector3(0, -0.6, 0.06)]:
+		var strip := BoxMesh.new()
+		strip.size = Vector3(7.3, 0.07, 0.05)
+		_mesh(strip, _glow(pink), edge, name_board)
+	for edge in [Vector3(-3.62, 0, 0.06), Vector3(3.62, 0, 0.06)]:
+		var strip := BoxMesh.new()
+		strip.size = Vector3(0.07, 1.25, 0.05)
+		_mesh(strip, _glow(pink), edge, name_board)
+	var neon_name := _text("NICE KITTEN STORE", Vector3(0, 0, 0.08), name_board, 0.0115)
+	neon_name.modulate = Color(1.0, 0.45, 0.85)
+	neon_name.outline_modulate = Color(0.7, 0.0, 0.4)
+	neon_name.outline_size = 14
+	# neon figures either side, and a column of balloons
+	var glows := [Color(0.2, 1.0, 0.4), Color(0.2, 0.9, 1.0), Color(1.0, 0.9, 0.2), Color(0.8, 0.3, 1.0)]
+	for side in [-1.0, 1.0]:
+		for k in 3:
+			var bar := BoxMesh.new()
+			bar.size = Vector3(0.06, 1.5, 0.16)
+			var tube := _mesh(bar, _glow(glows[(k + int(side > 0) * 2) % 4]), Vector3(front + 0.5, 2.0, side * (3.4 - k * 0.5)), build_root)
+			tube.rotation.x = side * (0.25 - k * 0.25)
+		for k in 9:
+			_ball(0.28, _glow([Color(1.0, 0.3, 0.3), Color(1.0, 0.8, 0.2), Color(0.3, 0.9, 0.4), Color(0.3, 0.6, 1.0), Color(0.8, 0.3, 1.0)][k % 5]), Vector3(front + 0.7, 0.4 + k * 0.38, side * (5.5 + sin(k) * 0.12)), build_root)
 
 	# items on stands along both walls
 	for i in ITEMS.size():
@@ -1735,7 +1801,7 @@ func _build_beach() -> void:
 	# the sun
 	_ball(5.0, _flat(Color(1.0, 0.95, 0.6)), Vector3(10, 30, 150), room)
 
-	_sign("CLAUDE TAG BEACH", Vector3(0, 4.0, -29.4), 0.0, 0.01)
+	_sign("CLAUDE TAG BEACH", Vector3(0, 3.0, -24.4), 0.0, 0.008)
 	_sign("SWIM: sweep your paws\nthrough the water", Vector3(-6.0, 1.4, -17.0), 0.0, 0.004)
 	_sign("Water slows you down.\nPush off the bottom, too", Vector3(6.0, 1.4, -17.0), 0.0, 0.004)
 	var board := Node3D.new()
@@ -1746,14 +1812,92 @@ func _build_beach() -> void:
 	_button(board, Vector3(0.45, 0.55, 0), "CITY", Color(0.3, 0.3, 0.55), "goto", "city", 0.6)
 	build_root = self
 
-# huts, a boardwalk, volleyball, a bonfire, a wreck, a raft and a lighthouse
+# huts, volleyball, a bonfire, a wreck, a raft and a lighthouse
+# a rope or beam between two points
+func _rope(a: Vector3, b: Vector3, thick := 0.05, c := Color(0.55, 0.42, 0.25)) -> void:
+	var beam := BoxMesh.new()
+	beam.size = Vector3(thick, thick, a.distance_to(b))
+	var node := _mesh(beam, _material(c), (a + b) / 2.0, build_root)
+	var up := Vector3.UP if absf((b - a).normalized().y) < 0.95 else Vector3.RIGHT
+	node.look_at_from_position((a + b) / 2.0, b, up)
+	node.position = (a + b) / 2.0
+
+# sandstone cliffs with a waterfall, a pirate ship in the bay, docks and ziplines
+func _cove(room: Node3D) -> void:
+	var random := RandomNumberGenerator.new()
+	random.seed = 31
+	var rocks := [Color(0.62, 0.5, 0.34), Color(0.5, 0.4, 0.28), Color(0.72, 0.6, 0.42), Color(0.56, 0.45, 0.3)]
+	for k in 15:
+		var height := random.randf_range(6.0, 13.0)
+		_block(Vector3(-45.0 + k * 6.4, height / 2.0, -28.5 + random.randf_range(-0.6, 0.6)), Vector3(7.5, height, 3.8), rocks[k % 4], random.randf_range(-0.25, 0.25), "rock")
+	for side in [-1.0, 1.0]:
+		for k in 5:
+			var height := random.randf_range(3.5, 9.0)
+			_block(Vector3(side * 41.5, height / 2.0, -22.0 + k * 6.0), Vector3(4.5, height, 7.0), rocks[(k + 1) % 4], random.randf_range(-0.2, 0.2), "rock")
+	# terraces of grass climbing the cliff
+	for step in 5:
+		_block(Vector3(6.0 + step * 6.0, 1.2 + step * 1.4, -25.2 - step * 0.2), Vector3(5.0, 0.6, 3.0), Color(0.35, 0.6, 0.25), 0.0, "grass")
+	_block(Vector3(-24.0, 1.6, -24.0), Vector3(7.0, 0.7, 3.5), Color(0.35, 0.6, 0.25), 0.0, "grass")
+	_block(Vector3(-30.0, 3.4, -25.0), Vector3(6.0, 0.7, 3.0), Color(0.35, 0.6, 0.25), 0.0, "grass")
+	# the waterfall
+	_block(Vector3(-10.0, 7.5, -28.8), Vector3(6.0, 15.0, 3.5), rocks[2], 0.0, "rock")
+	var fall := StandardMaterial3D.new()
+	fall.albedo_color = Color(0.25, 0.75, 1.0, 0.75)
+	fall.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fall.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var water := BoxMesh.new()
+	water.size = Vector3(3.0, 14.5, 0.5)
+	_mesh(water, fall, Vector3(-10.0, 7.5, -26.8), room)
+	var splash := BoxMesh.new()
+	splash.size = Vector3(10.0, 0.06, 6.0)
+	_mesh(splash, fall, Vector3(-10.0, 0.08, -24.0), room)
+	# the pirate ship, anchored in the bay
+	var ship := Vector3(-22.0, 0, 38.0)
+	var timber := Color(0.36, 0.22, 0.12)
+	var deck := Color(0.55, 0.4, 0.24)
+	_block(ship + Vector3(0, 0.4, 0), Vector3(5.5, 3.0, 14.0), timber, 0.0, "wood")
+	_block(ship + Vector3(0, 0.9, 8.0), Vector3(3.6, 2.4, 3.0), timber, 0.0, "wood")
+	_block(ship + Vector3(0, 1.3, 10.2), Vector3(1.8, 1.6, 2.0), timber, 0.0, "wood")
+	_block(ship + Vector3(0, 2.2, -5.5), Vector3(5.5, 2.4, 4.0), timber, 0.0, "wood")
+	_block(ship + Vector3(0, 1.95, 0), Vector3(5.0, 0.15, 13.0), deck, 0.0, "wood")
+	for dx in [-2.7, 2.7]:
+		_block(ship + Vector3(dx, 2.4, 0), Vector3(0.12, 0.9, 13.0), timber, 0.0, "wood")
+	var tops: Array[Vector3] = []
+	for m in 3:
+		var z := -3.0 + m * 4.5
+		var height := 12.0 - m * 1.2
+		_trunk(ship + Vector3(0, 1.9, z), 0.22, height, Color(0.3, 0.2, 0.12))
+		_panel(room, ship + Vector3(0, 1.9 + height - 2.0, z), Vector3(5.0, 0.15, 0.15), timber)
+		_panel(room, ship + Vector3(0, 1.9 + height - 4.4, z + 0.05), Vector3(4.6, 4.2, 0.08), Color(0.93, 0.9, 0.78))
+		_trunk(ship + Vector3(0, 1.9 + height - 0.4, z), 0.8, 0.2, timber)
+		tops.append(ship + Vector3(0, 1.9 + height, z))
+	for top in tops:
+		for corner in [Vector3(-2.7, 2.0, -1.0), Vector3(2.7, 2.0, -1.0), Vector3(-2.7, 2.0, 1.0), Vector3(2.7, 2.0, 1.0)]:
+			_rope(top - Vector3(0, 0.5, 0), ship + Vector3(corner.x, corner.y, top.z - ship.z + corner.z))
+	_rope(tops[0], tops[1])
+	_rope(tops[1], tops[2])
+	_rope(tops[2], ship + Vector3(0, 2.5, 12.0))
+	_sign("THE BLACK KITTEN", ship + Vector3(0, 4.2, -7.6), PI, 0.005)
+	# ziplines from the cliff to the masts
+	_rope(Vector3(-4.0, 11.0, -26.0), tops[0] + Vector3(0, -2.0, 0), 0.04, Color(0.8, 0.75, 0.6))
+	_rope(Vector3(-18.0, 9.0, -26.0), tops[1] + Vector3(0, -3.0, 0), 0.04, Color(0.8, 0.75, 0.6))
+	# docks out to the ship
+	var wood := Color(0.6, 0.43, 0.26)
+	_block(Vector3(-22.0, 0.12, 22.0), Vector3(3.0, 0.25, 16.0), wood)
+	_block(Vector3(-14.0, 0.12, 26.0), Vector3(12.0, 0.25, 3.0), wood)
+	for z in range(16, 30, 4):
+		for dx in [-1.4, 1.4]:
+			_trunk(Vector3(-22.0 + dx, -drop_floor(z), z), 0.12, drop_floor(z) + 0.1, Color(0.4, 0.28, 0.16))
+	_block(Vector3(-22.0, 0.9, 30.0), Vector3(1.4, 0.2, 2.4), wood)
+
+# how deep the sea floor is under the dock at this z
+func drop_floor(z: float) -> float:
+	return 5.0 * clampf((z - 14.0) / 26.0, 0.0, 1.0)
+
 func _dress_beach(room: Node3D, drop: float) -> void:
 	var plank := Color(0.62, 0.45, 0.27)
 	var thatch := Color(0.78, 0.65, 0.3)
-	_block(Vector3(0, 0.1, -26.5), Vector3(84, 0.2, 3.0), plank)
-	for x in range(-40, 41, 8):
-		_trunk(Vector3(x, 0, -25.0), 0.06, 1.0, plank)
-	_panel(room, Vector3(0, 1.0, -25.0), Vector3(84, 0.06, 0.08), plank)
+	_cove(room)
 	# three beach huts with thatched roofs and a counter
 	var huts := [["SURF SHOP", -30.0, Color(0.2, 0.6, 0.8)], ["SNACKS", 22.0, Color(0.9, 0.5, 0.2)], ["RENTALS", 34.0, Color(0.3, 0.75, 0.45)]]
 	for hut in huts:
@@ -1801,25 +1945,14 @@ func _dress_beach(room: Node3D, drop: float) -> void:
 	for k in 14:
 		var a := k * 2.4
 		_panel(room, Vector3(sin(a) * 20.0, 0.03, -5.0 + cos(a * 1.3) * 8.0), Vector3(0.25, 0.02, 0.25), Color(0.95, 0.5, 0.2) if k % 2 == 0 else Color(0.98, 0.9, 0.85)).rotation.y = a
-	# a shipwreck in the shallows to climb
-	var wreck := Vector3(-30.0, 0, 24.0)
-	_block(wreck + Vector3(0, -0.4, 0), Vector3(7.0, 3.0, 2.6), Color(0.38, 0.26, 0.15), 0.3, "wood")
-	_block(wreck + Vector3(-2.4, 1.1, -0.7), Vector3(2.0, 1.6, 2.6), Color(0.38, 0.26, 0.15), 0.3, "wood")
-	_trunk(wreck + Vector3(0.5, 1.0, 0.1), 0.15, 6.0, Color(0.3, 0.2, 0.12))
-	_panel(room, wreck + Vector3(0.5, 5.0, 0.1), Vector3(0.05, 2.6, 2.2), Color(0.92, 0.9, 0.8)).rotation.y = 0.3
-	_sign("SHIPWRECK", wreck + Vector3(0, 3.2, -2.5), 0.0, 0.004)
 	# a floating raft with a diving board
 	var raft := Vector3(-18.0, WATER_Y - 0.1, 44.0)
 	_block(raft, Vector3(5.0, 0.35, 5.0), plank)
 	_block(raft + Vector3(0, 0.45, 2.0), Vector3(1.0, 0.1, 3.0), Color(0.9, 0.9, 0.95))
 	for dx in [-2.3, 2.3]:
 		_ball(0.35, _material(Color(0.95, 0.2, 0.15)), raft + Vector3(dx, -0.1, -2.6), room)
-	# a rock arch on the right
-	for dx in [-3.0, 3.0]:
-		_block(Vector3(38.0, 3.5, 4.0 + dx), Vector3(3.0, 7.0, 2.5), Color(0.45, 0.44, 0.48), 0.1, "rock")
-	_block(Vector3(38.0, 7.4, 4.0), Vector3(3.5, 2.0, 9.0), Color(0.45, 0.44, 0.48), 0.0, "rock")
 	# a striped lighthouse
-	var tower := Vector3(-38.0, 0, -8.0)
+	var tower := Vector3(-34.0, 0, -11.0)
 	_block(tower + Vector3(0, 0.6, 0), Vector3(5.0, 1.2, 5.0), Color(0.45, 0.45, 0.5), 0.2, "rock")
 	for k in 6:
 		_trunk(tower + Vector3(0, 1.2 + k * 2.0, 0), 1.6 - k * 0.12, 2.0, Color(0.95, 0.95, 0.95) if k % 2 == 0 else Color(0.85, 0.15, 0.15))
