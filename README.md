@@ -30,3 +30,16 @@ Unknown???
 
 ## Disclaimer
 I don't own gorilla tag or their movement, this was made from scratch by Claude itself!
+
+## Meta Horizon Store submission (what you need to do yourself)
+
+I can't upload for you: it needs your own Meta developer account. Ready-made art is in `store/`:
+icon `icon-512.png` / `icon-1024.png`, covers `cover-landscape-2560x1440.png`, `cover-2160x1200.png`, `cover-square-1008.png`.
+
+1. Create an organisation at developers.meta.com and register the app (Quest).
+2. Build a **release** APK signed with your own keystore (the CI one is a debug-style build) and upload it with the Meta Quest Developer Hub or `ovr-platform-util`.
+3. Meta requires an entitlement check, a privacy policy, age rating and a store listing, and the app goes through review.
+4. Heads up: Claude Tag copies Gorilla Tag's look and ideas, so the review may reject it. Use your own names, art and map designs, and keep "unofficial fan game" off the store listing's branding claims.
+
+## Developers
+Put your 6-character player code (shown on the stump PC, ROOM page) on its own line in `developers.txt`. You then get the mod menu, the ADMIN cosmetic and the DEV icon on the cosmetic stand. For the online server, set the same codes in Render as `DEV_CODES` (comma separated).
