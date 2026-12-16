@@ -137,7 +137,9 @@ func run() -> void:
 			panel.visible = panel.is_ancestor_of(b.node)
 		game.mod_menu.visible = true
 		for page in game.mod_pages:
-			page.visible = true
+			page.visible = page.is_ancestor_of(b.node)
+		if b.action in ["rmute", "rreport"]:
+			b.node.visible = true
 		if b.value is String and b.value == "ADMIN":
 			b.node.visible = true       # only shown to developers, who we are not pretending to be
 		game.hands[1].global_position = b.node.global_position
@@ -354,9 +356,22 @@ func run() -> void:
 	game.player.velocity = Vector3.ZERO
 	await ticks(40)
 	expect(game.player.position.y > 1.3, "hills are solid (%.2f)" % game.player.position.y)
-	game.tags_total = 4
-	game._board_text()
-	expect(game.board_label.text.contains("Tags: 4"), "the gazebo board shows your stats")
+	game._roster()
+	expect(game.roster_rows[0].name.text.contains("(YOU)") and game.roster_rows[0].name.visible, "the gazebo board lists you")
+	var fake := Node3D.new()
+	game.add_child(fake)
+	game.remotes[777] = {"root": fake, "skin": null, "data": {"name": "PAL", "colour": "900"}, "to": [], "it": false, "playback": null}
+	game._roster()
+	expect(game.roster_rows[1].name.text == "PAL" and game.roster_rows[1].mute.visible, "other players get a row with mute and report")
+	game._press("rmute", 1)
+	expect(game.muted_ids.has(777), "MUTE mutes them")
+	game._press("rreport", 1)
+	expect(game.reported_ids.has(777), "REPORT reports them")
+	game._press("rmute", 1)
+	game.remotes.erase(777)
+	fake.queue_free()
+	game._roster()
+	expect(not game.roster_rows[1].name.visible, "the row goes when they leave")
 	game._teleport(game.DEV_AT + Vector3(0, 0.75, 0))
 	await ticks(5)
 	game._press("dev_exit", null)

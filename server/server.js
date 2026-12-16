@@ -5,7 +5,7 @@ const crypto = require('crypto');
 
 const PORT = process.env.PORT || 8765;
 const MOD_KEY = process.env.MOD_KEY || '';
-const MAX_ROOM = 10, MAX_MESSAGE = 4096, MAX_PER_SECOND = 60;
+const MAX_ROOM = 10, MAX_MESSAGE = 4096, MAX_PER_SECOND = 100;
 const rooms = new Map();
 const banned = new Set((process.env.BANNED || '').split(',').filter(Boolean));
 let nextId = 1;
@@ -47,6 +47,7 @@ function drop(c, reason) {
   c.socket.end();
 }
 
+const reports = new Map();  // player code -> codes that reported them
 const board = new Map();   // player code -> best tag count; resets when the server restarts
 
 function handle(c, m) {
@@ -85,6 +86,17 @@ function handle(c, m) {
     c.mod = MOD_KEY.length >= 8 && a.length === b.length && crypto.timingSafeEqual(a, b);
     send(c.socket, { t: 'mod', ok: c.mod });
     if (!c.mod && ++c.wrong >= 5) drop(c, 'Too many wrong keys.');
+  } else if (m.t === 'voice') {
+    if (typeof m.d === 'string' && m.d.length <= 2400)
+      for (const o of others(c)) send(o.socket, { t: 'voice', id: c.id, d: m.d });
+  } else if (m.t === 'report') {
+    const target = others(c).find(o => o.id === m.id);
+    if (!target) return;
+    if (!reports.has(target.code)) reports.set(target.code, new Set());
+    reports.get(target.code).add(c.code);
+    const count = reports.get(target.code).size;
+    console.log('report: ' + target.name + ' (' + target.code + ') x' + count);
+    for (const o of others(c)) if (o.mod) send(o.socket, { t: 'reported', id: target.id, name: target.name, count });
   } else if (m.t === 'score') {
     const tags = Math.floor(Number(m.tags));
     if (tags >= 0 && tags < 1e6) board.set(c.code, { name: c.name, tags: Math.max(tags, board.get(c.code)?.tags || 0) });

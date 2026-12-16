@@ -121,9 +121,23 @@ var grips := [0.0, 0.0]
 var foods_eaten := 0
 var food_note := 0.0
 var food_text := ""
-var board_label: Label3D
+const VOICE_RATE := 12000.0
+var roster_rows: Array = []
+var roster_ids: Array = []
+var roster_mic: Label3D
+var muted_ids := {}
+var reported_ids := {}
+var speaking := {}
+var voice_on := true
+var mic_capture: AudioEffectCapture
+var mic_player: AudioStreamPlayer
+var mic_granted := false
+var voice_sum := 0.0
+var voice_count := 0
+var voice_phase := 0.0
+var voice_out := PackedFloat32Array()
+var voice_hang := 0.0
 var board_clock := 0.0
-var board_top: Array = []      # [[name, tags], ...] from the server
 var tags_total := 0
 var rounds_won := 0
 var rounds_played := 0
@@ -175,6 +189,12 @@ var caps := false
 var task_button: MeshInstance3D
 var task_label: Label3D
 var clock_label: Label3D
+var win_min := false
+var start_menu: Node3D
+var start_open := false
+var start_items: Array = []
+var start_avatar: MeshInstance3D
+var start_name: Label3D
 var tv_title := ""
 var tv_id := ""
 var clicking := [false, false]
@@ -319,7 +339,10 @@ func _apply_settings() -> void:
 	skin.albedo_color = INFECTED if player_it else _my_colour()
 	var index := PAGES.find(page)
 	window_title.text = WINDOWS[index]
-	win.visible = win_open
+	win.visible = win_open and not win_min
+	start_menu.visible = start_open
+	start_name.text = player_name
+	start_avatar.material_override = _flat(_my_colour())
 	task_button.visible = win_open
 	task_label.text = WINDOWS[index] if win_open else ""
 	clock_label.text = "%02d:%02d" % [Time.get_time_dict_from_system().hour, Time.get_time_dict_from_system().minute]
@@ -393,8 +416,21 @@ func _press(action: String, value: Variant) -> void:
 		"page":
 			page = value
 			win_open = true
+			win_min = false
+			start_open = false
+		"startmenu":
+			start_open = not start_open
 		"togglewin":
-			win_open = not win_open
+			if not win_open:
+				win_open = true
+				win_min = false
+			else:
+				win_min = not win_min
+		"logoff":
+			win_open = false
+			win_min = false
+		"poweroff":
+			_command("exit")
 		"caps":
 			caps = not caps
 		"arrow":
@@ -471,6 +507,15 @@ func _press(action: String, value: Variant) -> void:
 			_mod_text()
 		"dev_mods":
 			_toggle_mods()
+		"mic":
+			voice_on = not voice_on
+			_roster()
+		"rmute":
+			if value >= 1 and value <= roster_ids.size():
+				_mute_id(roster_ids[value - 1])
+		"rreport":
+			if value >= 1 and value <= roster_ids.size():
+				_report_id(roster_ids[value - 1])
 		"fridge":
 			fridge_open = not fridge_open
 			fridge_door.rotation.y = deg_to_rad(105.0) if fridge_open else 0.0
@@ -548,6 +593,8 @@ func _command(line: String) -> void:
 			_say("CREDITS - credits and version")
 			_say("UPDATE - get the latest version")
 			_say("MAP [beach/forest/city] - travel")
+			_say("VOICE [on/off] - microphone for voice chat")
+			_say("MUTE / UNMUTE / REPORT [name] - for players")
 			_say("TV [youtube link] - show a video on the dev room TV")
 			_say("HELP - show this list")
 		"exit":
@@ -560,6 +607,23 @@ func _command(line: String) -> void:
 				_enter_dev()
 			else:
 				_say("Access denied.")
+		"voice":
+			voice_on = rest != "off"
+			_say("Voice chat: %s" % ("on" if voice_on else "off"))
+			_roster()
+		"mute", "unmute":
+			var target := _find_remote(rest)
+			if target == 0:
+				_say("No player with that name. Use: %s NAME" % words[0].to_upper())
+			elif (words[0] == "mute") != muted_ids.has(target):
+				_mute_id(target)
+				_say("%s: %s" % [words[0].to_upper(), rest])
+		"report":
+			var target := _find_remote(rest)
+			if target == 0:
+				_say("No player with that name. Use: REPORT NAME")
+			else:
+				_report_id(target)
 		"tv":
 			var id := _video_id(line.strip_edges().substr(2).strip_edges())
 			if id == "":
@@ -699,9 +763,26 @@ func _move_cursor(to: Vector2) -> void:
 	cursor.position = Vector3(cursor_at.x, cursor_at.y, 0.035)
 
 func _click() -> void:
-	if win_open and Rect2(win_at - Vector2(WIN_W, WIN_H) / 2.0, Vector2(WIN_W, WIN_H)).has_point(cursor_at):
-		if cursor_at.distance_to(_close_at()) < 0.045:
+	if start_open:
+		for entry in start_items:
+			if entry.rect.has_point(cursor_at):
+				start_open = false
+				_press(entry.action, entry.value)
+				_play("click", cursor.global_position)
+				return
+		var menu_rect := Rect2(start_menu.position.x - 0.5, start_menu.position.y - 0.45, 1.0, 0.9)
+		if menu_rect.has_point(cursor_at):
+			return
+		start_open = false
+		_apply_settings()
+	if win_open and not win_min and Rect2(win_at - Vector2(WIN_W, WIN_H) / 2.0, Vector2(WIN_W, WIN_H)).has_point(cursor_at):
+		if cursor_at.distance_to(_close_at()) < 0.03:
 			win_open = false
+			win_min = false
+			_apply_settings()
+			_play("click", cursor.global_position)
+		elif cursor_at.distance_to(_close_at() - Vector2(0.11, 0)) < 0.03:
+			win_min = true
 			_apply_settings()
 			_play("click", cursor.global_position)
 		return                      # clicks on the window do not reach the desktop
@@ -729,7 +810,7 @@ func _check_mouse() -> void:
 			_move_cursor(Vector2(x * (SCREEN_W / 2.0 - 0.02), SCREEN_Y + y * (SCREEN_H / 2.0 - 0.05)))
 			if pressed and not clicking[i]:
 				_buzz(i, 0.5, 0.04)
-				if win_open and _title_rect().has_point(cursor_at):
+				if win_open and not win_min and not start_open and _title_rect().has_point(cursor_at):
 					dragging = i
 					drag_grab = win_at - cursor_at
 				else:
@@ -1045,8 +1126,7 @@ func _build_gazebo() -> void:
 	_cone(3.7, 0.0, 1.5, _material(red), g + Vector3(0, 4.4, 0), self)
 	_block(g + Vector3(0, 0.5, 2.2), Vector3(2.4, 0.5, 0.5), Color(0.45, 0.3, 0.18))
 	_block(g + Vector3(2.3, 0.5, 0.4), Vector3(0.5, 0.5, 2.0), Color(0.45, 0.3, 0.18))
-	board_label = _sign("TOP TAGGERS (ONLINE)\n1. XXXXXXXXXXXX   000\n2.\n3.\n4.\n5.\n6.\n7.\n8.", g + Vector3(0, 1.75, -2.35), 0.0, 0.0038)
-	_board_text()
+	_build_roster(g + Vector3(0, 0, -2.45))
 
 # ---------- stump clubhouse ----------
 
@@ -1115,13 +1195,18 @@ func _build_city() -> void:
 	for spot in [Vector3(-6, 0, -8), Vector3(-7.2, 0, -8), Vector3(-6.6, 1, -8), Vector3(-17, 0, 8), Vector3(-18.2, 0, 8.4)]:
 		_block(Vector3(-ARENA, 0.5, 0) + spot, Vector3(1.1, 1.0, 1.1), Color(0.6, 0.42, 0.22))
 	_dress_city(centre)
+	_revamp_city()
 	_build_store()
 
 # shops, benches, trees, a clock tower and a bridge: the busy plaza
 func _dress_city(centre: float) -> void:
 	var white := Color(0.92, 0.92, 0.9)
 	# paths and crosswalk stripes
-	_panel(build_root, Vector3(centre, 0.012, 0), Vector3(CITY_LONG - 2.0, 0.02, 4.0), Color(0.64, 0.62, 0.6))
+	_panel(build_root, Vector3(centre, 0.012, 0), Vector3(CITY_LONG - 2.0, 0.02, 9.0), Color(0.17, 0.17, 0.2))
+	for side in [-1.0, 1.0]:
+		_panel(build_root, Vector3(centre, 0.013, side * 5.6), Vector3(CITY_LONG - 2.0, 0.02, 2.2), Color(0.66, 0.64, 0.6))
+	for k in 12:
+		_panel(build_root, Vector3(-ARENA - 3.0 - k * 2.6, 0.015, 0), Vector3(1.3, 0.02, 0.15), Color(0.95, 0.8, 0.15))
 	for k in 6:
 		_panel(build_root, Vector3(-ARENA - 3.0, 0.014, -6.0 + k * 2.4), Vector3(1.4, 0.02, 0.8), white)
 	# shop signs, awnings and doors on every building
@@ -1183,6 +1268,81 @@ func _dress_city(centre: float) -> void:
 	_panel(beach_board, Vector3(0, 1.2, -0.05), Vector3(1.6, 0.9, 0.06), Color(0.15, 0.3, 0.45))
 	_text("BEACH TRIP", Vector3(0, 1.45, 0.0), beach_board, 0.004)
 	_button(beach_board, Vector3(0, 1.1, 0.04), "GO", Color(0.9, 0.7, 0.2), "goto", "beach", 0.5)
+
+# cars, neon, fire escapes, rooftop tanks, billboards, traffic lights and street clutter
+func _revamp_city() -> void:
+	var neon := [Color(1.0, 0.2, 0.6), Color(0.2, 0.9, 1.0), Color(0.6, 0.4, 1.0), Color(1.0, 0.8, 0.2), Color(0.3, 1.0, 0.5)]
+	var steel := Color(0.55, 0.57, 0.62)
+	var n := 0
+	for side in [-1.0, 1.0]:
+		for i in 4:
+			var x := -ARENA - 4.5 - i * 5.4
+			var height := 4.0 + ((i * 3 + int(side > 0) * 2) % 5)
+			var turn := 0.0 if side < 0 else PI
+			# neon strip above the shop sign
+			_neon(Vector3(x, 3.5, side * 11.46), Vector3(3.2, 0.07, 0.05), neon[n % 5])
+			# fire escape zigzag
+			if i % 2 == 1:
+				_block(Vector3(x - 1.2, 2.3, side * 11.1), Vector3(1.8, 0.12, 0.8), steel)
+				_block(Vector3(x + 1.0, 3.9, side * 11.1), Vector3(1.8, 0.12, 0.8), steel)
+				if height > 6.0:
+					_block(Vector3(x - 1.2, 5.5, side * 11.1), Vector3(1.8, 0.12, 0.8), steel)
+				_block(Vector3(x - 0.1, 1.15, side * 11.1), Vector3(0.1, 2.3, 0.1), Color(0.3, 0.3, 0.34))
+			# rooftop water tank
+			_trunk(Vector3(x + 1.0, height + 0.25, side * 13.5), 0.8, 1.5, Color(0.45, 0.3, 0.2))
+			_cone(0.9, 0.0, 0.5, _material(Color(0.3, 0.2, 0.15)), Vector3(x + 1.0, height + 2.0, side * 13.5), build_root)
+			# a billboard on every other roof
+			if i % 2 == 0:
+				var board := Node3D.new()
+				board.position = Vector3(x, height + 0.4, side * 12.3)
+				board.rotation.y = turn
+				build_root.add_child(board)
+				_panel(board, Vector3(0, 1.3, 0), Vector3(3.6, 1.8, 0.12), Color(0.08, 0.08, 0.12))
+				var ad := _text(["CLAUDE COLA", "KITTEN CAFE", "TAG TOURS", "FISH & CHIPS"][n % 4], Vector3(0, 1.3, 0.08), board, 0.009)
+				ad.modulate = neon[(n + 1) % 5]
+				_panel(board, Vector3(-1.2, 0.2, 0), Vector3(0.1, 0.4, 0.1), steel)
+				_panel(board, Vector3(1.2, 0.2, 0), Vector3(0.1, 0.4, 0.1), steel)
+			n += 1
+	# parked cars along the street
+	var paints := [Color(0.9, 0.75, 0.1), Color(0.75, 0.15, 0.15), Color(0.2, 0.4, 0.75), Color(0.85, 0.85, 0.88), Color(0.2, 0.6, 0.35)]
+	var slots := [Vector3(-ARENA - 4.0, 0, -6.9), Vector3(-ARENA - 15.0, 0, -7.4), Vector3(-ARENA - 5.0, 0, 7.2), Vector3(-ARENA - 16.0, 0, 7.4)]
+	for k in slots.size():
+		var at: Vector3 = slots[k]
+		var paint: Color = paints[k]
+		_block(at + Vector3(0, 0.55, 0), Vector3(3.8, 0.7, 1.7), paint, 0.0, "rock")
+		_block(at + Vector3(-0.2, 1.1, 0), Vector3(2.0, 0.5, 1.5), paint, 0.0, "rock")
+		_panel(build_root, at + Vector3(-0.2, 1.12, 0), Vector3(2.02, 0.32, 1.52), Color(0.55, 0.75, 0.9))
+		for wx in [-1.2, 1.2]:
+			for wz in [-0.85, 0.85]:
+				_cone(0.32, 0.32, 0.2, _material(Color(0.05, 0.05, 0.05)), at + Vector3(wx, 0.3, wz), build_root).rotation.x = PI / 2.0
+		_ball(0.1, _glow(Color(1.0, 0.95, 0.7)), at + Vector3(1.9, 0.6, 0.5), build_root)
+		_ball(0.1, _glow(Color(1.0, 0.95, 0.7)), at + Vector3(1.9, 0.6, -0.5), build_root)
+	# traffic lights at the crossing
+	for side in [-1.0, 1.0]:
+		var post := Vector3(-ARENA - 4.4, 0, side * 6.6)
+		_trunk(post, 0.07, 3.4, Color(0.15, 0.15, 0.18))
+		_block(post + Vector3(0, 3.1, 0), Vector3(0.35, 1.0, 0.3), Color(0.08, 0.08, 0.1))
+		for k in 3:
+			_ball(0.09, _glow([Color(1.0, 0.1, 0.1), Color(1.0, 0.8, 0.1), Color(0.1, 1.0, 0.2)][k]), post + Vector3(0.0, 3.4 - k * 0.3, 0.17), build_root)
+	# hydrants, dumpsters, bins and bollards
+	for spot in [Vector2(-ARENA - 9.5, -6.4), Vector2(-ARENA - 20.0, 6.4), Vector2(-ARENA - 10.0, 6.4)]:
+		_trunk(Vector3(spot.x, 0, spot.y), 0.14, 0.7, Color(0.85, 0.15, 0.1))
+		_ball(0.15, _material(Color(0.85, 0.15, 0.1)), Vector3(spot.x, 0.75, spot.y), build_root)
+	for z in [-10.4, 10.4]:
+		_block(Vector3(-ARENA - 10.0, 0.6, z), Vector3(2.0, 1.2, 1.1), Color(0.15, 0.4, 0.25), 0.0, "rock")
+		_block(Vector3(-ARENA - 10.0, 1.25, z), Vector3(2.1, 0.1, 1.2), Color(0.1, 0.25, 0.15))
+	for k in 10:
+		_trunk(Vector3(-ARENA - 2.0 - k * 3.2, 0, 4.3 * (1 if k % 2 == 0 else -1)), 0.08, 0.7, Color(0.9, 0.8, 0.1))
+	# scaffolding to climb beside the clock tower
+	for dz in [10.2, 11.2]:
+		for dx in [-1.2, 1.2]:
+			_trunk(Vector3(-ARENA - 15.3 + dx, 0, dz), 0.05, 6.0, steel)
+	for level in 4:
+		_block(Vector3(-ARENA - 15.3, 1.5 + level * 1.5, 10.7), Vector3(2.8, 0.1, 1.3), Color(0.5, 0.38, 0.22))
+	# a news stand and a kiosk
+	_block(Vector3(-ARENA - 3.0, 0.55, -9.9), Vector3(2.0, 1.1, 1.0), Color(0.8, 0.45, 0.2))
+	_panel(build_root, Vector3(-ARENA - 3.0, 1.7, -9.9), Vector3(2.4, 0.08, 1.5), Color(0.85, 0.2, 0.2))
+	_text("NEWS", Vector3(-ARENA - 3.0, 1.15, -9.37), build_root, 0.006)
 
 func _build_store() -> void:
 	var front := -ARENA - 22.0
@@ -1571,6 +1731,7 @@ func _build_beach() -> void:
 	_ball(0.6, _material(Color(0.95, 0.4, 0.2)), Vector3(8, WATER_Y + 0.4, 36), room)
 	for n in 5:
 		_block(Vector3(-40.0 + n * 3.0, 0.8, 8.0 + n % 2 * 3.0), Vector3(2.5, 1.6 + n % 3 * 0.5, 2.0), Color(0.45, 0.45, 0.5), n * 0.7, "rock")
+	_dress_beach(room, drop)
 	# the sun
 	_ball(5.0, _flat(Color(1.0, 0.95, 0.6)), Vector3(10, 30, 150), room)
 
@@ -1584,6 +1745,106 @@ func _build_beach() -> void:
 	_button(board, Vector3(-0.45, 0.55, 0), "STUMP", Color(0.2, 0.45, 0.2), "goto", "forest", 0.6)
 	_button(board, Vector3(0.45, 0.55, 0), "CITY", Color(0.3, 0.3, 0.55), "goto", "city", 0.6)
 	build_root = self
+
+# huts, a boardwalk, volleyball, a bonfire, a wreck, a raft and a lighthouse
+func _dress_beach(room: Node3D, drop: float) -> void:
+	var plank := Color(0.62, 0.45, 0.27)
+	var thatch := Color(0.78, 0.65, 0.3)
+	_block(Vector3(0, 0.1, -26.5), Vector3(84, 0.2, 3.0), plank)
+	for x in range(-40, 41, 8):
+		_trunk(Vector3(x, 0, -25.0), 0.06, 1.0, plank)
+	_panel(room, Vector3(0, 1.0, -25.0), Vector3(84, 0.06, 0.08), plank)
+	# three beach huts with thatched roofs and a counter
+	var huts := [["SURF SHOP", -30.0, Color(0.2, 0.6, 0.8)], ["SNACKS", 22.0, Color(0.9, 0.5, 0.2)], ["RENTALS", 34.0, Color(0.3, 0.75, 0.45)]]
+	for hut in huts:
+		var at := Vector3(hut[1], 0, -19.0)
+		_block(at + Vector3(0, 1.2, -1.4), Vector3(3.4, 2.4, 0.2), hut[2], 0.0, "wood")
+		_block(at + Vector3(-1.6, 1.2, 0), Vector3(0.2, 2.4, 2.8), hut[2], 0.0, "wood")
+		_block(at + Vector3(1.6, 1.2, 0), Vector3(0.2, 2.4, 2.8), hut[2], 0.0, "wood")
+		_block(at + Vector3(0, 0.55, 1.5), Vector3(3.2, 1.1, 0.5), plank)
+		var roof := _panel(room, at + Vector3(0, 2.6, 0), Vector3(4.2, 0.18, 4.2), thatch)
+		roof.rotation.x = 0.12
+		_block(at + Vector3(0, 2.4, 0), Vector3(3.4, 0.1, 3.0), thatch)
+		_sign(hut[0], at + Vector3(0, 2.05, 1.9), 0.0, 0.005)
+		_panel(room, at + Vector3(-1.0, 1.3, 1.5), Vector3(0.6, 0.35, 0.05), Color(1, 1, 1))
+	# volleyball court
+	var court := Vector3(-14.0, 0, -8.0)
+	_panel(room, court + Vector3(0, 0.02, 0), Vector3(9.0, 0.02, 5.0), Color(0.9, 0.8, 0.5))
+	for dz in [-2.5, 2.5]:
+		_panel(room, court + Vector3(0, 0.035, dz), Vector3(9.0, 0.01, 0.1), Color.WHITE)
+	for dx in [-4.5, 4.5]:
+		_panel(room, court + Vector3(dx, 0.035, 0), Vector3(0.1, 0.01, 5.0), Color.WHITE)
+	for dz in [-2.6, 2.6]:
+		_trunk(court + Vector3(0, 0, dz), 0.05, 2.3, Color(0.85, 0.85, 0.85))
+	_panel(room, court + Vector3(0, 1.8, 0), Vector3(0.03, 0.9, 5.2), Color(0.95, 0.95, 0.95))
+	_ball(0.22, _material(Color(0.95, 0.95, 0.3)), court + Vector3(1.0, 0.22, 1.0), room)
+	# bonfire ring
+	var fire := Vector3(30.0, 0, -9.0)
+	for k in 8:
+		var a := k * TAU / 8.0
+		_block(fire + Vector3(sin(a) * 1.1, 0.2, cos(a) * 1.1), Vector3(0.5, 0.4, 0.5), Color(0.4, 0.4, 0.42), a, "rock")
+	_cone(0.45, 0.0, 1.0, _glow(Color(1.0, 0.5, 0.1)), fire + Vector3(0, 0.6, 0), room)
+	_cone(0.25, 0.0, 1.3, _glow(Color(1.0, 0.85, 0.2)), fire + Vector3(0, 0.75, 0), room)
+	for k in 3:
+		_block(fire + Vector3(sin(k * 2.1) * 2.0, 0.2, cos(k * 2.1) * 2.0), Vector3(2.0, 0.4, 0.5), plank, k * 2.1)
+	# tiki torches down the beach
+	for x in range(-36, 37, 12):
+		_trunk(Vector3(x, 0, -14.0), 0.05, 1.8, Color(0.45, 0.3, 0.15))
+		_cone(0.12, 0.0, 0.3, _glow(Color(1.0, 0.6, 0.15)), Vector3(x, 1.95, -14.0), room)
+	# loungers
+	for k in 5:
+		var at := Vector3(-8.0 + k * 4.5, 0, -2.0 + (k % 2) * 2.5)
+		_block(at + Vector3(0, 0.25, 0), Vector3(0.8, 0.12, 1.8), Color(0.95, 0.95, 0.95) if k % 2 == 0 else Color(0.2, 0.6, 0.85))
+		var back := _panel(room, at + Vector3(0, 0.6, -0.9), Vector3(0.8, 0.1, 0.9), Color(0.95, 0.95, 0.95) if k % 2 == 0 else Color(0.2, 0.6, 0.85))
+		back.rotation.x = 0.7
+	# starfish and shells
+	for k in 14:
+		var a := k * 2.4
+		_panel(room, Vector3(sin(a) * 20.0, 0.03, -5.0 + cos(a * 1.3) * 8.0), Vector3(0.25, 0.02, 0.25), Color(0.95, 0.5, 0.2) if k % 2 == 0 else Color(0.98, 0.9, 0.85)).rotation.y = a
+	# a shipwreck in the shallows to climb
+	var wreck := Vector3(-30.0, 0, 24.0)
+	_block(wreck + Vector3(0, -0.4, 0), Vector3(7.0, 3.0, 2.6), Color(0.38, 0.26, 0.15), 0.3, "wood")
+	_block(wreck + Vector3(-2.4, 1.1, -0.7), Vector3(2.0, 1.6, 2.6), Color(0.38, 0.26, 0.15), 0.3, "wood")
+	_trunk(wreck + Vector3(0.5, 1.0, 0.1), 0.15, 6.0, Color(0.3, 0.2, 0.12))
+	_panel(room, wreck + Vector3(0.5, 5.0, 0.1), Vector3(0.05, 2.6, 2.2), Color(0.92, 0.9, 0.8)).rotation.y = 0.3
+	_sign("SHIPWRECK", wreck + Vector3(0, 3.2, -2.5), 0.0, 0.004)
+	# a floating raft with a diving board
+	var raft := Vector3(-18.0, WATER_Y - 0.1, 44.0)
+	_block(raft, Vector3(5.0, 0.35, 5.0), plank)
+	_block(raft + Vector3(0, 0.45, 2.0), Vector3(1.0, 0.1, 3.0), Color(0.9, 0.9, 0.95))
+	for dx in [-2.3, 2.3]:
+		_ball(0.35, _material(Color(0.95, 0.2, 0.15)), raft + Vector3(dx, -0.1, -2.6), room)
+	# a rock arch on the right
+	for dx in [-3.0, 3.0]:
+		_block(Vector3(38.0, 3.5, 4.0 + dx), Vector3(3.0, 7.0, 2.5), Color(0.45, 0.44, 0.48), 0.1, "rock")
+	_block(Vector3(38.0, 7.4, 4.0), Vector3(3.5, 2.0, 9.0), Color(0.45, 0.44, 0.48), 0.0, "rock")
+	# a striped lighthouse
+	var tower := Vector3(-38.0, 0, -8.0)
+	_block(tower + Vector3(0, 0.6, 0), Vector3(5.0, 1.2, 5.0), Color(0.45, 0.45, 0.5), 0.2, "rock")
+	for k in 6:
+		_trunk(tower + Vector3(0, 1.2 + k * 2.0, 0), 1.6 - k * 0.12, 2.0, Color(0.95, 0.95, 0.95) if k % 2 == 0 else Color(0.85, 0.15, 0.15))
+	_trunk(tower + Vector3(0, 13.2, 0), 1.9, 0.3, Color(0.2, 0.2, 0.22))
+	_ball(0.9, _glow(Color(1.0, 0.95, 0.6)), tower + Vector3(0, 14.2, 0), room)
+	_cone(1.4, 0.0, 1.0, _material(Color(0.85, 0.15, 0.15)), tower + Vector3(0, 15.5, 0), room)
+	# a few more palms, leaning out over the sand
+	var random := RandomNumberGenerator.new()
+	random.seed = 12
+	var leaf := _material(Color(0.12, 0.6, 0.22))
+	for n in 8:
+		var base := Vector3(random.randf_range(-38.0, 38.0), 0, random.randf_range(-12.0, 4.0))
+		if absf(base.x) < 5.0 or base.distance_to(court) < 7.0 or base.distance_to(fire) < 4.0:
+			continue
+		_trunk(base, 0.18, 5.0, Color(0.55, 0.4, 0.22))
+		for k in 8:
+			var pivot := Node3D.new()
+			pivot.position = base + Vector3(0, 5.0, 0)
+			pivot.rotation.y = k * TAU / 8.0
+			room.add_child(pivot)
+			var frond := BoxMesh.new()
+			frond.size = Vector3(0.5, 0.04, 2.8)
+			_mesh(frond, leaf, Vector3(0, -0.3, 1.3), pivot).rotation.x = 0.45
+		_ball(0.2, _material(Color(0.4, 0.25, 0.12)), base + Vector3(0.25, 4.8, 0), room)
+		_ball(0.2, _material(Color(0.4, 0.25, 0.12)), base + Vector3(-0.2, 4.8, 0.2), room)
 
 # shown once, high above the map
 func _build_tutorial() -> void:
@@ -1722,10 +1983,10 @@ func _icon_pos(i: int) -> Vector2:
 	return Vector2(-0.9 + (i / 4) * 0.22, 1.72 - (i % 4) * 0.23)
 
 func _close_at() -> Vector2:
-	return win_at + Vector2(WIN_W / 2.0 - 0.04, WIN_H / 2.0 - 0.03)
+	return win_at + Vector2(WIN_W / 2.0 - 0.035, WIN_H / 2.0 - 0.03)
 
 func _title_rect() -> Rect2:
-	return Rect2(win_at.x - WIN_W / 2.0, win_at.y + WIN_H / 2.0 - 0.06, WIN_W - 0.09, 0.06)
+	return Rect2(win_at.x - WIN_W / 2.0, win_at.y + WIN_H / 2.0 - 0.055, WIN_W - 0.19, 0.055)
 
 func _disc(parent: Node, pos: Vector3, radius: float, c: Color, squash := Vector2(1, 1)) -> void:
 	var ball := _ball(radius, _flat(c), pos, parent)
@@ -1794,21 +2055,43 @@ func _build_computer() -> void:
 	_panel(pc, Vector3(0, 0.45, -0.09), Vector3(0.3, 0.4, 0.1), shade)
 	_panel(pc, Vector3(0.07, 0.11, 0.18), Vector3(2.2, 0.22, 0.55), shade)
 
-	# desktop: the classic blue sky and green hill
-	_rect(0, SCREEN_Y, SCREEN_W, SCREEN_H, -0.024, Color(0.36, 0.6, 0.93))
-	_rect(0, 0.98, SCREEN_W, 0.36, -0.02, Color(0.33, 0.66, 0.22))
-	# taskbar: start button, the open window, a clock
-	var bar_y := SCREEN_Y - SCREEN_H / 2.0 + 0.04
-	_rect(0, bar_y, SCREEN_W, 0.08, -0.004, Color(0.13, 0.36, 0.85))
-	_rect(-0.86, bar_y, 0.26, 0.08, -0.002, Color(0.23, 0.62, 0.2))
-	var start := _text("start", Vector3(-0.86, bar_y, 0.002), pc, 0.0018)
+	# desktop wallpaper: blue sky, white clouds and the green hill
+	var bottom := SCREEN_Y - SCREEN_H / 2.0
+	for k in 6:
+		_rect(0, bottom + SCREEN_H * (1.0 - (k + 0.5) / 6.0), SCREEN_W, SCREEN_H / 6.0 + 0.001, -0.024, Color(0.12, 0.38, 0.88).lerp(Color(0.62, 0.82, 0.98), k / 5.0))
+	for cloud in [Vector3(-0.5, 1.6, 1.0), Vector3(0.45, 1.72, 0.8), Vector3(0.8, 1.45, 0.6)]:
+		for k in 4:
+			_disc(pc, Vector3(cloud.x + (k - 1.5) * 0.07 * cloud.z, cloud.y + (k % 2) * 0.015, -0.02), 0.045 * cloud.z, Color(0.97, 0.98, 1.0), Vector2(1.2, 0.7))
+	for strip in 10:
+		var x := -SCREEN_W / 2.0 + 0.1 + strip * 0.2
+		var far := 0.34 + 0.07 * sin(x * 2.2 + 1.0)
+		_rect(x, bottom + far / 2.0, 0.2, far, -0.022, Color(0.22, 0.5, 0.15))
+		var near := 0.24 + 0.1 * sin(x * 1.6 - 0.8)
+		_rect(x, bottom + near / 2.0, 0.2, near, -0.02, Color(0.35, 0.7, 0.18))
+		_rect(x, bottom + near - 0.004, 0.2, 0.012, -0.0195, Color(0.5, 0.82, 0.25))
+	# taskbar: blue with a lighter top edge, the green start button, a tray with the clock
+	var bar_y := bottom + 0.045
+	_rect(0, bar_y, SCREEN_W, 0.09, -0.004, Color(0.12, 0.33, 0.8))
+	_rect(0, bar_y + 0.04, SCREEN_W, 0.012, -0.003, Color(0.4, 0.62, 0.97))
+	_rect(0, bar_y - 0.04, SCREEN_W, 0.012, -0.003, Color(0.08, 0.22, 0.6))
+	_rect(-0.86, bar_y, 0.26, 0.09, -0.002, Color(0.22, 0.62, 0.2))
+	_disc(pc, Vector3(-0.73, bar_y, -0.002), 0.045, Color(0.22, 0.62, 0.2))
+	_rect(-0.86, bar_y + 0.034, 0.26, 0.016, -0.001, Color(0.45, 0.82, 0.4))
+	for k in 4:
+		_rect(-0.95 + (k % 2) * 0.022, bar_y + 0.012 - (k / 2) * 0.022, 0.019, 0.019, 0.0, [Color(0.95, 0.3, 0.1), Color(0.5, 0.85, 0.2), Color(0.2, 0.6, 0.95), Color(1.0, 0.8, 0.1)][k])
+	var start := _text("start", Vector3(-0.83, bar_y - 0.004, 0.002), pc, 0.0021)
 	start.modulate = Color.WHITE
-	_clickable(-0.86, bar_y, 0.26, 0.08, "page", "CMD")
-	task_button = _rect(-0.42, bar_y, 0.5, 0.06, -0.002, Color(0.25, 0.5, 0.95))
+	start.outline_modulate = Color(0.05, 0.3, 0.05)
+	start.outline_size = 10
+	_clickable(-0.86, bar_y, 0.3, 0.09, "startmenu", null)
+	task_button = _rect(-0.42, bar_y, 0.5, 0.068, -0.002, Color(0.25, 0.5, 0.95))
 	task_label = _screen_label(Vector3(-0.65, bar_y + 0.022, 0.003), pc, 0.0012)
-	_clickable(-0.42, bar_y, 0.5, 0.06, "togglewin", null)
-	_rect(0.9, bar_y, 0.2, 0.08, -0.002, Color(0.1, 0.3, 0.7))
-	clock_label = _text("", Vector3(0.9, bar_y, 0.002), pc, 0.0013)
+	_clickable(-0.42, bar_y, 0.5, 0.068, "togglewin", null)
+	_rect(0.87, bar_y, 0.26, 0.09, -0.002, Color(0.06, 0.52, 0.9))
+	_rect(0.74, bar_y, 0.004, 0.085, -0.001, Color(0.04, 0.3, 0.7))
+	_disc(pc, Vector3(0.78, bar_y, 0.0), 0.014, Color(0.9, 0.9, 0.2))
+	_disc(pc, Vector3(0.82, bar_y, 0.0), 0.014, Color(0.3, 0.8, 0.3))
+	clock_label = _text("", Vector3(0.915, bar_y, 0.002), pc, 0.0013)
 	# icons in two columns, each with its name underneath
 	for i in PAGES.size():
 		var at := _icon_pos(i)
@@ -1816,19 +2099,74 @@ func _build_computer() -> void:
 		var label := _screen_label(Vector3(at.x, at.y - 0.065, -0.006), pc, 0.00105)
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.text = ICONS[i]
-		label.outline_size = 6
+		label.outline_size = 8
+		label.outline_modulate = Color(0.0, 0.05, 0.3)
 		_clickable(at.x, at.y - 0.02, 0.2, 0.19, "page", PAGES[i])
-	# the window: it can be dragged by its title bar and closed with the X
+	# the recycle bin, bottom right like the real thing
+	_rect(0.9, bottom + 0.2, 0.07, 0.085, -0.012, Color(0.7, 0.74, 0.78))
+	_rect(0.9, bottom + 0.25, 0.09, 0.012, -0.011, Color(0.55, 0.58, 0.62))
+	_disc(pc, Vector3(0.9, bottom + 0.195, -0.01), 0.022, Color(0.2, 0.7, 0.3))
+	var bin := _screen_label(Vector3(0.9, bottom + 0.13, -0.006), pc, 0.00105)
+	bin.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bin.text = "Recycle Bin"
+	bin.outline_size = 8
+	bin.outline_modulate = Color(0.0, 0.05, 0.3)
+	# the window: Luna blue title bar, three buttons, a menu bar and a status bar
 	win = Node3D.new()
 	win.position = Vector3(win_at.x, win_at.y, 0.0)
 	pc.add_child(win)
-	_rect(0, 0, WIN_W, WIN_H, 0.0, Color(0.05, 0.3, 0.86), win)
-	_rect(0, WIN_H / 2.0 - 0.03, WIN_W - 0.02, 0.05, 0.002, Color(0.2, 0.45, 0.95), win)
-	window_back = _rect(0, -0.03, WIN_W - 0.03, WIN_H - 0.09, 0.004, Color(0.93, 0.92, 0.86), win)
-	window_title = _screen_label(Vector3(-WIN_W / 2.0 + 0.04, WIN_H / 2.0 - 0.008, 0.006), win, 0.0016)
-	_rect(WIN_W / 2.0 - 0.04, WIN_H / 2.0 - 0.03, 0.05, 0.045, 0.004, Color(0.86, 0.26, 0.17), win)
-	_text("X", Vector3(WIN_W / 2.0 - 0.04, WIN_H / 2.0 - 0.03, 0.008), win, 0.0015)
-	screen_text = _screen_label(Vector3(-WIN_W / 2.0 + 0.04, WIN_H / 2.0 - 0.075, 0.008), win, 0.0013, Color.BLACK)
+	_rect(0, 0, WIN_W, WIN_H, 0.0, Color(0.0, 0.2, 0.8), win)
+	for k in 4:
+		_rect(0, WIN_H / 2.0 - 0.0135 - k * 0.0135, WIN_W - 0.004, 0.0138, 0.002, Color(0.0, 0.33, 0.9).lerp(Color(0.25, 0.55, 1.0), 1.0 - abs(k - 1.2) / 2.5), win)
+	_rect(0, WIN_H / 2.0 - 0.056, WIN_W - 0.02, 0.006, 0.003, Color(0.0, 0.25, 0.8), win)
+	window_title = _screen_label(Vector3(-WIN_W / 2.0 + 0.04, WIN_H / 2.0 - 0.01, 0.006), win, 0.0016)
+	window_title.outline_size = 6
+	window_title.outline_modulate = Color(0.0, 0.1, 0.4)
+	for k in 3:
+		var bx := WIN_W / 2.0 - 0.035 - k * 0.055
+		_rect(bx, WIN_H / 2.0 - 0.03, 0.047, 0.047, 0.004, Color.WHITE, win)
+		_rect(bx, WIN_H / 2.0 - 0.03, 0.041, 0.041, 0.005, Color(0.85, 0.3, 0.15) if k == 0 else Color(0.2, 0.45, 0.95), win)
+		_text(["X", "O", "_"][k], Vector3(bx, WIN_H / 2.0 - 0.03 - (0.008 if k == 2 else 0.0), 0.008), win, 0.0015)
+	_rect(0, WIN_H / 2.0 - 0.081, WIN_W - 0.016, 0.04, 0.004, Color(0.93, 0.91, 0.84), win)
+	var menu := _screen_label(Vector3(-WIN_W / 2.0 + 0.03, WIN_H / 2.0 - 0.066, 0.008), win, 0.0012, Color.BLACK)
+	menu.text = "File    Edit    View    Favorites    Help"
+	window_back = _rect(0, -0.024, WIN_W - 0.016, WIN_H - 0.14, 0.004, Color(0.93, 0.92, 0.86), win)
+	_rect(0, -WIN_H / 2.0 + 0.021, WIN_W - 0.016, 0.026, 0.004, Color(0.93, 0.91, 0.84), win)
+	var status := _screen_label(Vector3(-WIN_W / 2.0 + 0.03, -WIN_H / 2.0 + 0.032, 0.008), win, 0.00105, Color(0.2, 0.2, 0.2))
+	status.text = "Claude Tag"
+	screen_text = _screen_label(Vector3(-WIN_W / 2.0 + 0.035, WIN_H / 2.0 - 0.115, 0.008), win, 0.0013, Color.BLACK)
+	# the start menu, hidden until you press start
+	start_menu = Node3D.new()
+	start_menu.position = Vector3(-SCREEN_W / 2.0 + 0.5, bottom + 0.09 + 0.45, 0.02)
+	start_menu.visible = false
+	pc.add_child(start_menu)
+	_rect(0, 0, 1.0, 0.9, 0.0, Color(0.0, 0.25, 0.8), start_menu)
+	_rect(0, 0.39, 0.98, 0.1, 0.002, Color(0.15, 0.4, 0.9), start_menu)
+	_rect(-0.43, 0.39, 0.08, 0.08, 0.004, Color.WHITE, start_menu)
+	start_avatar = _rect(-0.43, 0.39, 0.065, 0.065, 0.005, _my_colour(), start_menu)
+	var who := _text(player_name, Vector3(-0.36, 0.39, 0.006), start_menu, 0.002)
+	who.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	start_name = who
+	_rect(-0.245, -0.06, 0.49, 0.74, 0.002, Color.WHITE, start_menu)
+	_rect(0.245, -0.06, 0.49, 0.74, 0.002, Color(0.83, 0.89, 0.99), start_menu)
+	_rect(0, -0.4, 0.98, 0.09, 0.002, Color(0.15, 0.4, 0.9), start_menu)
+	var items := []
+	for i in PAGES.size():
+		var left := i < 4
+		var ix := -0.245 if left else 0.245
+		var iy := 0.22 - (i % 4) * 0.16
+		_rect(ix - 0.19, iy, 0.09, 0.09, 0.004, [Color(0.95, 0.8, 0.3), Color(0.3, 0.55, 0.9), Color(0.9, 0.3, 0.6), Color(0.3, 0.75, 0.4), Color(0.2, 0.55, 0.95), Color(0.98, 0.82, 0.3), Color(0.08, 0.08, 0.08), Color(0.15, 0.4, 0.9)][i], start_menu)
+		var entry := _text(WINDOWS[i], Vector3(ix - 0.125, iy, 0.006), start_menu, 0.0016)
+		entry.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		entry.modulate = Color(0.1, 0.1, 0.25)
+		items.append({"rect": Rect2(start_menu.position.x + ix - 0.24, start_menu.position.y + iy - 0.07, 0.48, 0.14), "action": "page", "value": PAGES[i]})
+	var off := _text("Log Off", Vector3(0.1, -0.4, 0.006), start_menu, 0.0016)
+	var shut := _text("Turn Off Computer", Vector3(0.33, -0.4, 0.006), start_menu, 0.0016)
+	off.outline_size = 4
+	shut.outline_size = 4
+	items.append({"rect": Rect2(start_menu.position.x + 0.0, start_menu.position.y - 0.445, 0.24, 0.09), "action": "logoff", "value": null})
+	items.append({"rect": Rect2(start_menu.position.x + 0.24, start_menu.position.y - 0.445, 0.26, 0.09), "action": "poweroff", "value": null})
+	start_items = items
 	# mouse pointer
 	cursor = Node3D.new()
 	pc.add_child(cursor)
@@ -1884,23 +2222,31 @@ func _button(board: Node3D, pos: Vector3, words: String, c: Color, action: Strin
 	buttons.append({"node": node, "half": mesh.size / 2.0, "action": action, "value": value, "down": [false, false]})
 
 func _check_buttons() -> void:
-	for b in buttons:
-		var node: Node3D = b.node
-		if not node.is_visible_in_tree():
-			b.down = [false, false]
-			continue
-		var on_mods := mod_menu.is_ancestor_of(node)
-		for i in 2:
-			if i == 0 and on_mods:
-				continue          # the menu rides on the left hand
-			var local: Vector3 = node.to_local(hands[i].global_position)
-			var half: Vector3 = b.half
-			var touching := hands[i].visible and absf(local.x) < half.x and absf(local.y) < half.y and absf(local.z) < 0.13
-			if touching and not b.down[i]:
+	for i in 2:
+		var best := -1
+		var best_distance := 1e9
+		if hands[i].visible:
+			for k in buttons.size():
+				var b: Dictionary = buttons[k]
+				var node: Node3D = b.node
+				if not node.is_visible_in_tree() or (i == 0 and mod_menu.is_ancestor_of(node)):
+					continue          # the mod menu rides on the left hand
+				var local: Vector3 = node.to_local(hands[i].global_position)
+				var half: Vector3 = b.half
+				# a paw is bigger than a key: the gaps between keys count too, and the nearest key wins
+				if absf(local.x) < half.x + 0.014 and absf(local.y) < half.y + 0.014 and absf(local.z) < 0.14:
+					var distance := (local.x / half.x) * (local.x / half.x) + (local.y / half.y) * (local.y / half.y) + absf(local.z)
+					if distance < best_distance:
+						best_distance = distance
+						best = k
+		for k in buttons.size():
+			var b: Dictionary = buttons[k]
+			var now := k == best
+			if now and not b.down[i]:
 				_press(b.action, b.value)
-				_play("click", node.global_position)
+				_play("click", (b.node as Node3D).global_position)
 				_buzz(i, 0.5, 0.04)
-			b.down[i] = touching
+			b.down[i] = now
 
 # ---------- player ----------
 
@@ -2687,8 +3033,6 @@ func _survivors() -> int:
 func _score_tag() -> void:
 	tags_total += 1
 	_apply_settings()
-	if online:
-		net.send({"t": "score", "tags": tags_total})
 
 func _end_round(words: String) -> void:
 	rounds_played += 1
@@ -3088,7 +3432,17 @@ func _add_remote(data: Dictionary) -> void:
 		add_child(root)
 		root.get_node("PawL").top_level = true
 		root.get_node("PawR").top_level = true
-		remotes[id] = {"root": root, "skin": material, "data": data, "to": [], "it": false}
+		var voice := AudioStreamPlayer3D.new()
+		var generator := AudioStreamGenerator.new()
+		generator.mix_rate = VOICE_RATE
+		generator.buffer_length = 0.8
+		voice.stream = generator
+		voice.unit_size = 5.0
+		voice.max_distance = 60.0
+		voice.position = Vector3(0, 0.74, 0)
+		root.add_child(voice)
+		voice.play()
+		remotes[id] = {"root": root, "skin": material, "data": data, "to": [], "it": false, "playback": voice.get_stream_playback()}
 		_reset_round()
 	var other: Dictionary = remotes[id]
 	other.data = data
@@ -3102,6 +3456,9 @@ func _remove_remote(id: int) -> void:
 	if remotes.has(id):
 		remotes[id].root.queue_free()
 		remotes.erase(id)
+		muted_ids.erase(id)
+		reported_ids.erase(id)
+		speaking.erase(id)
 		_reset_round()
 
 func _leave_room() -> void:
@@ -3126,8 +3483,6 @@ func _on_message(m: Dictionary) -> void:
 			online = true
 			net_note = ""
 			my_id = int(m.id)
-			if tags_total > 0:
-				net.send({"t": "score", "tags": tags_total})
 			host_id = int(m.host)
 			for peer in m.peers:
 				_add_remote(peer)
@@ -3145,9 +3500,10 @@ func _on_message(m: Dictionary) -> void:
 			in_round = bool(m.on)
 			var chosen: Array = m.it.map(func(v): return int(v))
 			_set_it(chosen)
-		"board":
-			board_top = m.get("top", [])
-			_board_text()
+		"voice":
+			_hear(int(m.get("id", 0)), str(m.get("d", "")))
+		"reported":
+			_say("REPORT: %s was reported (%d)" % [str(m.get("name", "?")), int(m.get("count", 1))])
 		"mod":
 			moderator = bool(m.ok)
 			_say("Moderator: yes" if moderator else "Wrong key.")
@@ -3499,40 +3855,191 @@ func _update_foods(delta: float) -> void:
 		if food_note > 0.0 and hud.text == "":
 			hud.text = food_text
 
-func _board_text() -> void:
-	if board_label == null:
+# ---------- the player list, with voice chat mute and report ----------
+
+func _build_roster(at: Vector3) -> void:
+	var board := Node3D.new()
+	board.position = at
+	build_root.add_child(board)
+	_panel(board, Vector3(0, 1.8, -0.05), Vector3(2.1, 2.3, 0.06), Color(0.1, 0.1, 0.16))
+	_panel(board, Vector3(0, 0.45, -0.07), Vector3(0.1, 0.9, 0.08), Color(0.3, 0.2, 0.12))
+	_text("PLAYERS", Vector3(-0.55, 2.82, 0.0), board, 0.005)
+	_button(board, Vector3(0.55, 2.82, 0.0), "MIC ON", Color(0.15, 0.5, 0.25), "mic", null, 0.5)
+	roster_mic = buttons.back().node.get_child(0)
+	for k in 10:
+		var y := 2.55 - k * 0.17
+		var swatch := _rect(0, 0, 0.12, 0.12, 0.0, Color.WHITE, board)
+		swatch.position = Vector3(-0.92, y, 0.02)
+		var who := _text("", Vector3(-0.82, y, 0.02), board, 0.0026)
+		who.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_button(board, Vector3(0.5, y, 0.0), "MUTE", Color(0.25, 0.3, 0.5), "rmute", k, 0.36)
+		var mute: Node3D = buttons.back().node
+		_button(board, Vector3(0.88, y, 0.0), "REPORT", Color(0.55, 0.15, 0.15), "rreport", k, 0.36)
+		roster_rows.append({"swatch": swatch, "name": who, "mute": mute, "report": buttons.back().node})
+	_roster()
+
+func _remote_colour(id: int) -> Color:
+	var code := str(remotes[id].data.get("colour", "853"))
+	if code.length() == 3 and code.is_valid_int():
+		return Color(int(code[0]) / 9.0, int(code[1]) / 9.0, int(code[2]) / 9.0)
+	return Color.WHITE
+
+func _roster() -> void:
+	if roster_rows.is_empty():
 		return
-	var lines := PackedStringArray()
-	if online and not board_top.is_empty():
-		lines.append("TOP TAGGERS (ONLINE)")
-		for i in mini(board_top.size(), 8):
-			lines.append("%d. %s   %d" % [i + 1, str(board_top[i][0]), int(board_top[i][1])])
+	roster_ids = remotes.keys()
+	roster_ids.sort()
+	roster_ids = roster_ids.slice(0, 9)
+	for k in roster_rows.size():
+		var row: Dictionary = roster_rows[k]
+		var shown := k <= roster_ids.size()
+		row.swatch.visible = shown
+		row.name.visible = shown
+		row.mute.visible = shown and k > 0
+		row.report.visible = shown and k > 0
+		if not shown:
+			continue
+		if k == 0:
+			row.swatch.material_override = _flat(_my_colour())
+			row.name.text = player_name + " (YOU)"
+			continue
+		var id: int = roster_ids[k - 1]
+		row.swatch.material_override = _flat(_remote_colour(id))
+		row.name.text = str(remotes[id].data.get("name", "PLAYER")).left(12)
+		row.name.modulate = Color(0.5, 1.0, 0.5) if speaking.has(id) else Color.WHITE
+		(row.mute.get_child(0) as Label3D).text = "MUTED" if muted_ids.has(id) else "MUTE"
+		(row.report.get_child(0) as Label3D).text = "SENT" if reported_ids.has(id) else "REPORT"
+	roster_mic.text = "MIC ON" if voice_on else "MIC OFF"
+
+func _mute_id(id: int) -> void:
+	if not remotes.has(id):
+		return
+	if muted_ids.has(id):
+		muted_ids.erase(id)
 	else:
-		lines.append("YOUR STATS")
-		lines.append("Tags: %d" % tags_total)
-		lines.append("Rounds won: %d" % rounds_won)
-		lines.append("Rounds played: %d" % rounds_played)
-		lines.append("")
-		lines.append("Go online to see the\nbest taggers" if not online else "Nobody on the board yet")
-	board_label.text = "\n".join(lines)
+		muted_ids[id] = true
+	_roster()
+
+func _report_id(id: int) -> void:
+	if not remotes.has(id) or reported_ids.has(id):
+		return
+	reported_ids[id] = true
+	if online:
+		net.send({"t": "report", "id": id})
+	_say("Reported %s." % str(remotes[id].data.get("name", "PLAYER")))
+	_roster()
+
+func _find_remote(words: String) -> int:
+	for id in remotes:
+		if str(remotes[id].data.get("name", "")).to_lower() == words.to_lower():
+			return id
+	return 0
 
 func _board(delta: float) -> void:
-	if board_label == null or area != Area.FOREST:
+	if roster_rows.is_empty() or area != Area.FOREST:
 		return
 	if camera.global_position.distance_to(GAZEBO_AT) > 30.0:
 		return
 	board_clock -= delta
 	if board_clock <= 0.0:
-		board_clock = 6.0
-		if online:
-			net.send({"t": "board"})
-		_board_text()
+		board_clock = 0.4
+		_roster()
+
+# ---------- voice chat ----------
+
+func _setup_mic() -> void:
+	if DisplayServer.get_name() == "headless" or not ProjectSettings.get_setting("audio/driver/enable_input", false):
+		return
+	var bus := AudioServer.bus_count
+	AudioServer.add_bus(bus)
+	AudioServer.set_bus_name(bus, "Mic")
+	mic_capture = AudioEffectCapture.new()
+	mic_capture.buffer_length = 0.4
+	AudioServer.add_bus_effect(bus, mic_capture)
+	AudioServer.set_bus_mute(bus, true)         # we only want to send it, not hear ourselves
+	mic_player = AudioStreamPlayer.new()
+	mic_player.stream = AudioStreamMicrophone.new()
+	mic_player.bus = "Mic"
+	add_child(mic_player)
+	if OS.get_name() == "Android":
+		OS.request_permission("RECORD_AUDIO")
+	mic_player.play()
+
+func _voice(delta: float) -> void:
+	for id in speaking.keys():
+		speaking[id] -= delta
+		if speaking[id] <= 0.0:
+			speaking.erase(id)
+	for id in remotes:
+		var tag: Label3D = remotes[id].root.get_node("Tag")
+		tag.modulate = Color(0.5, 1.0, 0.5) if speaking.has(id) else Color.WHITE
+	if not online or not voice_on:
+		return
+	if mic_capture == null:
+		_setup_mic()
+		return
+	if OS.get_name() == "Android":
+		var granted: bool = "android.permission.RECORD_AUDIO" in OS.get_granted_permissions()
+		if granted and not mic_granted:
+			mic_player.stop()           # the microphone only starts once the permission is there
+			mic_player.play()
+		mic_granted = granted
+	var count := mic_capture.get_frames_available()
+	if count <= 0:
+		return
+	var step: float = AudioServer.get_mix_rate() / VOICE_RATE
+	var fresh := PackedFloat32Array()
+	var peak := 0.0
+	for frame in mic_capture.get_buffer(count):
+		voice_sum += (frame.x + frame.y) * 0.5
+		voice_count += 1
+		voice_phase += 1.0
+		if voice_phase >= step:
+			var sample: float = clampf(voice_sum / voice_count * 3.0, -1.0, 1.0)
+			peak = maxf(peak, absf(sample))
+			fresh.append(sample)
+			voice_sum = 0.0
+			voice_count = 0
+			voice_phase -= step
+	if peak > 0.08:
+		voice_hang = 0.4
+	if voice_hang > 0.0:
+		voice_hang -= delta
+		voice_out.append_array(fresh)
+	else:
+		voice_out.clear()
+	while voice_out.size() >= 1200:
+		var bytes := PackedByteArray()
+		for k in 1200:
+			var v := clampf(voice_out[k], -1.0, 1.0)
+			bytes.append(int(signf(v) * sqrt(absf(v)) * 127.0) + 128)
+		net.send({"t": "voice", "d": Marshalls.raw_to_base64(bytes)})
+		voice_out = voice_out.slice(1200)
+
+func _hear(id: int, data: String) -> void:
+	if not remotes.has(id) or muted_ids.has(id) or data == "":
+		return
+	var other: Dictionary = remotes[id]
+	var playback: AudioStreamGeneratorPlayback = other.get("playback")
+	if playback == null:
+		return
+	var bytes := Marshalls.base64_to_raw(data)
+	if not playback.can_push_buffer(bytes.size()):
+		return
+	var frames := PackedVector2Array()
+	for b in bytes:
+		var c := (b - 128) / 127.0
+		var v := signf(c) * c * c
+		frames.append(Vector2(v, v))
+	playback.push_buffer(frames)
+	speaking[id] = 0.5
 
 func _check_mods() -> void:
 	if _in_dev_room():
 		_update_foods(get_physics_process_delta_time())
 	_board(get_physics_process_delta_time())
 	_check_stand_sliders()
+	_voice(get_physics_process_delta_time())
 	if mod_menu.visible and hands[0].visible:
 		var above := hands[0].global_position + Vector3(0, 0.42, 0)
 		var toward := camera.global_position - above
