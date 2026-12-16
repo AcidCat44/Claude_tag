@@ -12,8 +12,8 @@ const BOT_FLEE := 4.3
 const BOT_CLIMB := 3.6
 const BOT_JUMP := 8.5
 const ARENA := 36.0
-const CITY_LONG := 34.0
-const CITY_HALF := 16.0
+const CITY_LONG := 64.0
+const CITY_HALF := 22.0
 const CEILING := 16.0
 const SKY := Vector3(0, 40, 0)     # the tutorial room, above everything
 enum Area { FOREST, CITY, SKY_ROOM, MENU, SHORE }
@@ -59,10 +59,17 @@ const REPO := "AcidCat44/Claude_tag"
 const DEFAULT_SERVER := "wss://claude-tag-server.onrender.com"
 const TURNS := ["SNAP", "SMOOTH", "OFF"]
 const ITEMS := ["TOP HAT", "PARTY HAT", "CROWN", "WIZARD HAT", "PROPELLER CAP", "HALO", "GLASSES", "SUNGLASSES", "EYE PATCH", "SNORKEL", "BOW TIE", "SCARF", "HEADPHONES", "FLOWER", "CAPE", "BACKPACK"]
+const PRICES := {"TOP HAT": 30, "PARTY HAT": 15, "CROWN": 60, "WIZARD HAT": 40, "PROPELLER CAP": 25, "HALO": 50, "GLASSES": 15,
+	"SUNGLASSES": 20, "EYE PATCH": 10, "SNORKEL": 25, "BOW TIE": 15, "SCARF": 20, "HEADPHONES": 35, "FLOWER": 10, "CAPE": 45, "BACKPACK": 30}
+const CATEGORIES := [["HATS", ["TOP HAT", "PARTY HAT", "CROWN", "WIZARD HAT", "PROPELLER CAP", "HALO"]],
+	["FACE", ["GLASSES", "SUNGLASSES", "EYE PATCH", "SNORKEL"]],
+	["NECK", ["BOW TIE", "SCARF", "HEADPHONES", "FLOWER"]],
+	["BACK", ["CAPE", "BACKPACK", "ADMIN"]]]
 const HATS := ["TOP HAT", "PARTY HAT", "CROWN", "WIZARD HAT", "PROPELLER CAP", "HALO"]
 const EYEWEAR := ["GLASSES", "SUNGLASSES", "EYE PATCH", "SNORKEL"]
 const BEACH := Vector3(0, 0, 300)
 const WATER_Y := -0.35
+const PARK_POOLS := [[-30.0, 30.0, 30.0, 62.0], [-48.0, -34.0, 22.0, 38.0], [34.0, 48.0, 22.0, 38.0]]
 const SWIM_PUSH := 5.5
 const POOL_X0 := 16.0
 const POOL_X1 := 28.0
@@ -106,11 +113,31 @@ var swimming := false
 var swim_last: Array = [null, null]
 var tint: MeshInstance3D
 var sky: Environment
-var basket: Label3D
+var stand_board: Node3D
+var slide_segs: Array = []
+var mole_table: Node3D
+var mole_nodes: Array = []
+var mole_up: Array = []
+var mole_label: Label3D
+var mole_time := 0.0
+var mole_next := 0.0
+var mole_score := 0
+var hoop_ring := Vector3.ZERO
+var hoop_label: Label3D
+var hoop_balls: Array = []
+var hoop_score := 0
+var stand_coins: Label3D
+var stand_dev: Dictionary
+var stand_tabs: Array = []
 var stand_sliders: Array = []
 var mod_buttons := {}
 var mod_pages: Array = []
 var swim_fast := false
+var coins := 50
+var developer_codes: Array = []
+var stand_tab := 0
+var stand_cells: Array = []
+var pull_tags: Array = []
 var sun_light: DirectionalLight3D
 var dev_room: Node3D
 var tv_screen: MeshInstance3D
@@ -204,12 +231,9 @@ var hot: Array = []           # clickable areas on the screen
 var window_back: MeshInstance3D
 var window_title: Label3D
 var owned: Array = []        # claimed at the store
-var trying: Array = []       # tried on, not claimed yet
 var tutorial_done := false
 var area := Area.FOREST
 var last_good := Vector3.ZERO
-var fitting: Node3D          # the store's try-on cat
-var wardrobe: Array = []     # [item, button] pairs inside the stump
 var music: AudioStreamPlayer
 var tracks := {}
 var track := ""
@@ -309,10 +333,43 @@ func _load_settings() -> void:
 		rounds_played = int(file.get_value("player", "rounds_played", 0))
 		vessel_done = bool(file.get_value("player", "vessel_done", false))
 		player_code = str(file.get_value("player", "player_code", ""))
+		coins = int(file.get_value("player", "coins", 50))
 	if player_code.length() != 6:
 		player_code = ""
 		for i in 6:
 			player_code += "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[randi_range(0, 31)]
+	_whitelist()
+
+# developers are whoever is listed in developers.txt: there is no command to become one
+func _whitelist() -> void:
+	developer_codes.clear()
+	if FileAccess.file_exists("res://developers.txt"):
+		for line in FileAccess.get_file_as_string("res://developers.txt").split("\n"):
+			var entry := line.strip_edges().to_upper()
+			if entry != "" and not entry.begins_with("#"):
+				developer_codes.append(entry.split(" ")[0])
+	developer = player_code.to_upper() in developer_codes
+	if developer and not "ADMIN" in owned:
+		owned.append("ADMIN")
+
+func _buy(item: String) -> void:
+	if item in owned:
+		_say("You already own the %s." % item)
+		return
+	var price: int = PRICES.get(item, 0)
+	if developer or coins >= price:
+		if not developer:
+			coins -= price
+		owned.append(item)
+		_say("Bought the %s!" % item)
+		_play("click", camera.global_position)
+		_buzz(0, 0.8, 0.12)
+		_buzz(1, 0.8, 0.12)
+		_press("wear", item)
+	else:
+		_say("Not enough coins for the %s (%d needed)." % [item, price])
+		_buzz(0, 0.4, 0.2)
+	_apply_settings()
 
 func _code() -> String:
 	return "%d%d%d" % rgb
@@ -337,6 +394,8 @@ func _apply_settings() -> void:
 	if not developer:
 		owned.erase("ADMIN")
 		worn.erase("ADMIN")
+	elif not "ADMIN" in owned:
+		owned.append("ADMIN")
 	skin.albedo_color = INFECTED if player_it else _my_colour()
 	var index := PAGES.find(page)
 	window_title.text = WINDOWS[index]
@@ -353,13 +412,13 @@ func _apply_settings() -> void:
 	match page:
 		"ROOM":
 			var now := "PRIVATE %s" % room_code if private_lobby else "PUBLIC"
-			screen_text.text = "ROOM: %s\n\nTYPE A 4 LETTER CODE\nCODE: %s\nENTER = PRIVATE ROOM\nOPTION 1 = PUBLIC\n\nYOUR PLAYER CODE: %s\n%s" % [now, typed, player_code, _room_status()]
+			screen_text.text = "ROOM: %s\n\nTYPE A 4 LETTER CODE\nCODE: %s\nENTER = PRIVATE ROOM\nOPTION 1 = PUBLIC\n\nYOUR PLAYER CODE: %s\n%s\nCOINS: %d" % [now, typed, player_code, _room_status(), coins]
 		"NAME":
 			screen_text.text = "NAME: %s_\n\nTYPE YOUR NAME\nDEL = ERASE" % player_name
 		"COLOUR":
 			screen_text.text = "RED %d   GREEN %d   BLUE %d\n\nOPTION 1 / 2 / 3 PICKS\nRED / GREEN / BLUE\nTHEN PRESS 0 TO 9\n\nCHANGING: %s" % [rgb[0], rgb[1], rgb[2], ["RED", "GREEN", "BLUE"][channel]]
 		"MODE":
-			screen_text.text = "MODE: %s\n\nOPTION 1 = TAG\nOPTION 2 = INFECTION\nOPTION 3 = CASUAL\n\nWALK OUTSIDE TO START\nBEACH: type MAP BEACH\nin the command prompt" % MODES[mode]
+			screen_text.text = "MODE: %s\n\nOPTION 1 = TAG\nOPTION 2 = INFECTION\nOPTION 3 = CASUAL\n\nWALK OUTSIDE TO START\nWATER PARK: type MAP PARK\nin the command prompt" % MODES[mode]
 		"TURN":
 			screen_text.text = "TURNING: %s\n\nRIGHT THUMBSTICK\nOPTION 1 = SNAP\nOPTION 2 = SMOOTH\nOPTION 3 = OFF" % TURNS[turn_mode]
 		"MOVEMENT":
@@ -376,9 +435,8 @@ func _apply_settings() -> void:
 	if stand_node:
 		stand_swatch.material_override = _flat(_my_colour())
 		for k in 3:
-			stand_sliders[k].handle.position.x = -0.35 + rgb[k] / 9.0 * 0.9
-	if basket:
-		basket.text = "IN YOUR BASKET:\n%s" % ("\n".join(PackedStringArray(trying)) if not trying.is_empty() else "(nothing: press TRY ON)")
+			stand_sliders[k].handle.position.x = -0.4 + rgb[k] / 9.0 * 0.8
+	_stand_refresh()
 	if online:
 		net.send({"t": "look", "name": player_name, "colour": _code(), "worn": worn})
 	for label in code_texts:
@@ -386,15 +444,6 @@ func _apply_settings() -> void:
 	for cat in [preview] + mirrors:
 		cat.get_node("Tag").text = player_name
 		_dress(cat, worn)
-	var shown := worn.duplicate()
-	for item in trying:
-		for other in _group(item):
-			shown.erase(other)
-		shown.append(item)
-	fitting.get_node("Tag").text = "TRYING ON" if not trying.is_empty() else player_name
-	_dress(fitting, shown)
-	for pair in wardrobe:
-		pair[1].visible = pair[0] in owned
 	var file := ConfigFile.new()
 	file.set_value("player", "name", player_name)
 	file.set_value("player", "code", _code())
@@ -404,6 +453,7 @@ func _apply_settings() -> void:
 	file.set_value("player", "worn", worn)
 	file.set_value("player", "bot_command", mini(bot_count, 20))     # huge numbers are not reloaded
 	file.set_value("player", "owned", owned)
+	file.set_value("player", "coins", coins)
 	file.set_value("player", "tutorial_done", tutorial_done)
 	file.set_value("player", "tags_total", tags_total)
 	file.set_value("player", "rounds_won", rounds_won)
@@ -437,6 +487,12 @@ func _press(action: String, value: Variant) -> void:
 		"arrow":
 			win_open = true
 			page = PAGES[posmod(PAGES.find(page) + value, PAGES.size())]
+		"mole":
+			mole_time = 30.0
+			mole_score = 0
+			mole_next = 0.5
+		"need":
+			_say("Buy the %s at the Nice Kitten Store in the mall: pull its tag (%d coins)." % [value, PRICES.get(value, 0)])
 		"wear":
 			if not value in owned:
 				return
@@ -463,22 +519,13 @@ func _press(action: String, value: Variant) -> void:
 				player_name = player_name.left(-1)
 			elif page == "ROOM":
 				typed = typed.left(-1)
-		"try":
-			if value in trying:
-				trying.erase(value)
-			else:
-				for other in _group(value):
-					trying.erase(other)
-				trying.append(value)
-		"claim":
-			for item in trying:
-				if not item in owned:
-					owned.append(item)
-				if not item in worn:
-					_press("wear", item)
-			trying.clear()
-		"clear_try":
-			trying.clear()
+		"buy":
+			_buy(value)
+		"stab":
+			stand_tab = value
+		"devroom":
+			if developer:
+				_enter_dev()
 		"finish_tutorial":
 			tutorial_done = true
 			_enter_game()
@@ -567,7 +614,7 @@ func _press(action: String, value: Variant) -> void:
 			_reset_round()
 		"goto":
 			match value:
-				"beach": _teleport(BEACH + Vector3(0, 0.75, -22))
+				"beach": _teleport(BEACH + Vector3(14, 0.75, 12))
 				"city": _teleport(Vector3(-ARENA - 6.0, HIGH + 0.75, 0))
 				_: _teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
 	_apply_settings()
@@ -593,7 +640,7 @@ func _command(line: String) -> void:
 			_say("BOT [number] - set how many bots")
 			_say("CREDITS - credits and version")
 			_say("UPDATE - get the latest version")
-			_say("MAP [beach/forest/city] - travel")
+			_say("MAP [park/forest/mall] - travel")
 			_say("VOICE [on/off] - microphone for voice chat")
 			_say("MUTE / UNMUTE / REPORT [name] - for players")
 			_say("TV [youtube link] - show a video on the dev room TV")
@@ -602,12 +649,6 @@ func _command(line: String) -> void:
 			_say("Goodbye!")
 			if can_quit:
 				get_tree().quit()
-		"developer":
-			if rest == DEV_PHRASE:
-				_say("Welcome, miner.")
-				_enter_dev()
-			else:
-				_say("Access denied.")
 		"voice":
 			voice_on = rest != "off"
 			_say("Voice chat: %s" % ("on" if voice_on else "off"))
@@ -631,12 +672,6 @@ func _command(line: String) -> void:
 				_say("Use: TV <youtube link>")
 			else:
 				_load_tv(id)
-		"dev":
-			if moderator or developer:
-				_say("Teleporting to the dev room.")
-				_enter_dev()
-			else:
-				_say("Unknown command. Type HELP")
 		"bot":
 			if words.size() == 2 and words[1].is_valid_int() and int(words[1]) >= 0:
 				bot_count = int(words[1])
@@ -650,16 +685,12 @@ func _command(line: String) -> void:
 		"update":
 			_update()
 		"map":
-			if words.size() == 2 and words[1] in ["beach", "forest", "city"]:
-				_press("goto", words[1])
+			var places := {"park": "beach", "beach": "beach", "forest": "forest", "mall": "city", "city": "city"}
+			if words.size() == 2 and places.has(words[1]):
+				_press("goto", places[words[1]])
 				_say("Going to the %s." % words[1])
 			else:
-				_say("Use: MAP BEACH, MAP FOREST or MAP CITY")
-		"mods":
-			if developer:
-				_toggle_mods()
-			else:
-				_say("Unknown command. Type HELP")
+				_say("Use: MAP PARK, MAP FOREST or MAP MALL")
 		"modkey":
 			if online and words.size() == 2:
 				net.send({"t": "modkey", "key": words[1]})
@@ -993,11 +1024,11 @@ func _sky() -> void:
 		density = 0.09
 	if area == Area.CITY:
 		# the city is a night-time atrium under a glass roof full of stars
-		colour = Color(0.015, 0.02, 0.07)
-		density = 0.010
-		ambient = Color(0.32, 0.34, 0.52)
+		colour = Color(0.55, 0.75, 0.95)
+		density = 0.003
+		ambient = Color(0.85, 0.85, 0.92)
 	if sun_light:
-		sun_light.light_energy = 0.3 if area == Area.CITY else 0.9
+		sun_light.light_energy = 0.5 if area == Area.CITY else 0.9
 	sky.background_color = colour
 	sky.fog_light_color = colour
 	sky.fog_density = density
@@ -1166,321 +1197,237 @@ func _barrier(pos: Vector3, size: Vector3) -> void:
 	var body := build_root.get_child(build_root.get_child_count() - 1)
 	(body.get_child(1) as MeshInstance3D).visible = false
 
+# distance west of the stump wall, as a world x
+func _u(u: float) -> float:
+	return -ARENA - u
+
+# a solid sloped plank: its top surface runs from a to b
+func _slab(a: Vector3, b: Vector3, width: float, thick: float, c: Color) -> void:
+	var dir := (b - a).normalized()
+	var body := StaticBody3D.new()
+	var tilt := Basis.looking_at(dir, Vector3.UP)
+	body.transform = Transform3D(tilt, (a + b) / 2.0 - tilt.y * thick / 2.0)
+	body.set_meta("surface", "rock")
+	var size := Vector3(width, thick, a.distance_to(b))
+	var shape := BoxShape3D.new()
+	shape.size = size
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	body.add_child(collision)
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	_mesh(mesh, _material(c), Vector3.ZERO, body)
+	build_root.add_child(body)
+
+# a glass rail along the edge of an upper floor, with gaps where ramps and bridges join
+func _rail(fy: float, side: float, gaps: Array) -> void:
+	var from := 1.0
+	for gap in gaps + [[CITY_LONG - 1.0, CITY_LONG - 1.0]]:
+		if gap[0] > from + 0.2:
+			_block(Vector3(_u((from + gap[0]) / 2.0), fy + 0.55, side * 8.15), Vector3(gap[0] - from, 1.1, 0.12), Color(0.55, 0.85, 1.0))
+		from = gap[1]
+
+func _shop_sign(words: String, pos: Vector3, turn: float, c: Color, width: float, size := 0.008) -> void:
+	var board := Node3D.new()
+	board.position = pos
+	board.rotation.y = turn
+	build_root.add_child(board)
+	_panel(board, Vector3.ZERO, Vector3(width, 0.9, 0.08), Color(0.05, 0.03, 0.08))
+	for edge in [0.43, -0.43]:
+		var strip := BoxMesh.new()
+		strip.size = Vector3(width, 0.05, 0.04)
+		_mesh(strip, _glow(c), Vector3(0, edge, 0.05), board)
+	var label := _text(words, Vector3(0, 0, 0.06), board, size)
+	label.modulate = c.lightened(0.45)
+	label.outline_modulate = c.darkened(0.5)
+	label.outline_size = 10
+
+# one ground-floor shop: partitions, a bright floor, a counter, shelves and a neon name
+func _shop(u0: float, side: float, words: String, c: Color) -> void:
+	var w := 14.0
+	var mid := _u(u0 + w / 2.0)
+	var cream := Color(0.9, 0.88, 0.82)
+	for edge in [u0, u0 + w]:
+		_block(Vector3(_u(edge), 2.4, side * 15.0), Vector3(0.3, 4.8, 14.0), cream, 0.0, "brick")
+	_panel(build_root, Vector3(mid, 0.03, side * 15.0), Vector3(w - 0.4, 0.02, 13.8), c.lightened(0.55))
+	_block(Vector3(mid, 0.55, side * 11.0), Vector3(w * 0.45, 1.1, 0.7), c.darkened(0.3))
+	for k in 3:
+		_block(Vector3(mid - 4.0 + k * 4.0, 1.2, side * 21.6), Vector3(3.0, 2.4, 0.6), c.darkened(0.45))
+		for row in 3:
+			_panel(build_root, Vector3(mid - 4.0 + k * 4.0, 0.6 + row * 0.7, side * 21.2), Vector3(2.6, 0.3, 0.1), c.lightened(0.25 * row))
+	_block(Vector3(mid, 4.4, side * 8.0), Vector3(w, 0.8, 0.3), cream, 0.0, "brick")
+	_shop_sign(words, Vector3(mid, 4.3, side * 7.75), PI if side > 0 else 0.0, c, 5.0)
+
 func _build_city() -> void:
 	var west := -ARENA - CITY_LONG
 	var centre := -ARENA - CITY_LONG / 2.0
-	var wall := Color(0.24, 0.22, 0.32)
-	_block(Vector3(centre, -0.5, 0), Vector3(CITY_LONG, 1, CITY_HALF * 2), Color(0.5, 0.5, 0.52), 0.0, "rock")
-	_block(Vector3(west - 0.5, 7, 0), Vector3(2, 14, CITY_HALF * 2 + 2), wall, 0.0, "brick")
+	var cream := Color(0.92, 0.9, 0.84)
+	var steel := Color(0.35, 0.37, 0.45)
+	# floor, outer walls and the invisible lid
+	_block(Vector3(centre, -0.5, 0), Vector3(CITY_LONG, 1, CITY_HALF * 2), Color(0.8, 0.78, 0.82), 0.0, "rock")
+	_panel(build_root, Vector3(centre, 0.015, 0), Vector3(CITY_LONG - 0.6, 0.02, CITY_HALF * 2 - 0.6), Color(0.86, 0.84, 0.88))
+	_block(Vector3(west - 0.5, 8, 0), Vector3(2, 16, CITY_HALF * 2 + 2), cream, 0.0, "brick")
 	for side in [-1.0, 1.0]:
-		_block(Vector3(centre, 7, side * (CITY_HALF + 0.5)), Vector3(CITY_LONG + 2, 14, 2), wall, 0.0, "brick")
-	_barrier(Vector3(centre, 12.5, 0), Vector3(CITY_LONG, 1, CITY_HALF * 2))
-
-	# buildings to climb, with ledges and lit windows
-	var colours := [Color(0.62, 0.27, 0.22), Color(0.27, 0.4, 0.58), Color(0.72, 0.58, 0.32), Color(0.36, 0.5, 0.38), Color(0.5, 0.36, 0.55)]
-	for side in [-1.0, 1.0]:
-		for i in 4:
-			var x := -ARENA - 4.5 - i * 5.4
-			var height := 4.0 + ((i * 3 + int(side > 0) * 2) % 5)
-			_block(Vector3(x, height / 2.0, side * 13.5), Vector3(4.4, height, 4.0), colours[(i + int(side > 0)) % 5], 0.0, "brick")
-			_block(Vector3(x, 2.1, side * 11.2), Vector3(3.6, 0.2, 0.9), Color(0.8, 0.25, 0.25) if i % 2 == 0 else Color(0.2, 0.5, 0.55))
-			_block(Vector3(x, height + 0.1, side * 13.3), Vector3(4.8, 0.25, 4.4), Color(0.2, 0.2, 0.22), 0.0, "rock")
-			for row in int((height - 2.0) / 1.4):
-				for column in 3:
-					_panel(build_root, Vector3(x - 1.2 + column * 1.2, 3.0 + row * 1.4, side * 11.48), Vector3(0.7, 0.8, 0.04), Color(1.0, 0.88, 0.5))
-		for i in 3:
-			var post := Vector3(-ARENA - 4.0 - i * 7.0, 0, side * 6.0)
-			_trunk(post, 0.1, 3.2, Color(0.12, 0.12, 0.14))
-			_ball(0.25, _material(Color(1.0, 0.93, 0.65)), post + Vector3.UP * 3.35, build_root)
-
-	# fountain in the middle of the square
-	var middle := Vector3(-ARENA - 11.0, 0, 0)
-	for i in 8:
-		var a := i * TAU / 8.0
-		_block(middle + Vector3(sin(a) * 2.2, 0.25, cos(a) * 2.2), Vector3(1.75, 0.5, 0.35), Color(0.65, 0.65, 0.68), a, "rock")
-	_panel(build_root, middle + Vector3.UP * 0.15, Vector3(3.6, 0.1, 3.6), Color(0.25, 0.55, 0.85))
-	_trunk(middle, 0.35, 2.6, Color(0.6, 0.6, 0.64))
-	_ball(0.6, _material(Color(0.35, 0.65, 0.95)), middle + Vector3.UP * 2.9, build_root)
-	for spot in [Vector3(-6, 0, -8), Vector3(-7.2, 0, -8), Vector3(-6.6, 1, -8), Vector3(-17, 0, 8), Vector3(-18.2, 0, 8.4)]:
-		_block(Vector3(-ARENA, 0.5, 0) + spot, Vector3(1.1, 1.0, 1.1), Color(0.6, 0.42, 0.22))
-	_dress_city(centre)
-	_revamp_city()
-	_atrium(centre)
-	_build_store()
-
-# shops, benches, trees, a clock tower and a bridge: the busy plaza
-func _dress_city(centre: float) -> void:
-	var white := Color(0.92, 0.92, 0.9)
-	# paths and crosswalk stripes
-	_panel(build_root, Vector3(centre, 0.012, 0), Vector3(CITY_LONG - 2.0, 0.02, 9.0), Color(0.17, 0.17, 0.2))
-	for side in [-1.0, 1.0]:
-		_panel(build_root, Vector3(centre, 0.013, side * 5.6), Vector3(CITY_LONG - 2.0, 0.02, 2.2), Color(0.66, 0.64, 0.6))
+		_block(Vector3(centre, 8, side * (CITY_HALF + 0.5)), Vector3(CITY_LONG + 2, 16, 2), cream, 0.0, "brick")
+	_barrier(Vector3(centre, 16.8, 0), Vector3(CITY_LONG, 1, CITY_HALF * 2))
+	# glass roof on steel trusses
 	for k in 12:
-		_panel(build_root, Vector3(-ARENA - 3.0 - k * 2.6, 0.015, 0), Vector3(1.3, 0.02, 0.15), Color(0.95, 0.8, 0.15))
-	for k in 6:
-		_panel(build_root, Vector3(-ARENA - 3.0, 0.014, -6.0 + k * 2.4), Vector3(1.4, 0.02, 0.8), white)
-	# shop signs, awnings and doors on every building
-	var shops := ["CAFE", "ARCADE", "PIZZA", "BANK", "TOYS", "CINEMA", "BOOKS", "BAKERY"]
-	var awning := [Color(0.85, 0.2, 0.25), Color(0.2, 0.55, 0.85), Color(0.95, 0.75, 0.2), Color(0.3, 0.7, 0.4)]
-	var n := 0
-	for side in [-1.0, 1.0]:
-		for i in 4:
-			var x := -ARENA - 4.5 - i * 5.4
-			_panel(build_root, Vector3(x, 2.75, side * 11.5), Vector3(3.8, 0.08, 1.2), awning[(n + i) % 4]).rotation.x = side * 0.25
-			var board := _text(shops[n], Vector3(x, 2.4, side * 11.43), build_root, 0.011)
-			board.rotation.y = 0.0 if side < 0 else PI
-			board.modulate = Color(1.0, 0.95, 0.7)
-			_panel(build_root, Vector3(x, 0.95, side * 11.47), Vector3(1.1, 1.9, 0.05), Color(0.25, 0.16, 0.1))
-			# rooftop machinery to hide behind
-			_block(Vector3(x - 1.0, 0.0, side * 13.5) + Vector3(0, 4.0 + ((i * 3 + int(side > 0) * 2) % 5) + 0.6, 0), Vector3(1.2, 0.8, 1.2), Color(0.5, 0.5, 0.55))
-			n += 1
-	# benches around the fountain
-	var middle := Vector3(-ARENA - 11.0, 0, 0)
-	for k in 4:
-		var a := k * TAU / 4.0 + PI / 4.0
-		var at := middle + Vector3(sin(a) * 4.0, 0, cos(a) * 4.0)
-		_block(at + Vector3(0, 0.45, 0), Vector3(1.5, 0.1, 0.5), Color(0.5, 0.33, 0.18), a)
-		_block(at + Vector3(sin(a) * 0.3, 0.8, cos(a) * 0.3), Vector3(1.5, 0.5, 0.08), Color(0.5, 0.33, 0.18), a)
-	# trees in planters, bins and a phone box
-	var green := _material(Color(0.2, 0.55, 0.25))
-	for side in [-1.0, 1.0]:
-		for i in 3:
-			var at := Vector3(-ARENA - 7.0 - i * 6.5, 0, side * 9.0)
-			_block(at + Vector3(0, 0.25, 0), Vector3(1.2, 0.5, 1.2), Color(0.45, 0.4, 0.38), 0.0, "rock")
-			_trunk(at + Vector3(0, 0.5, 0), 0.12, 1.8, Color(0.34, 0.23, 0.14))
-			_ball(0.9, green, at + Vector3(0, 2.6, 0), build_root)
-		_trunk(Vector3(-ARENA - 6.0, 0, side * 4.5), 0.25, 0.8, Color(0.25, 0.3, 0.28))
-	_block(Vector3(-ARENA - 9.0, 1.1, -10.0), Vector3(1.0, 2.2, 1.0), Color(0.8, 0.12, 0.12))
-	_text("PHONE", Vector3(-ARENA - 9.0, 2.0, -9.48), build_root, 0.004)
-	# clock tower and a billboard in front of the store
-	var tower := Vector3(-ARENA - 19.0, 0, -5.8)
-	_block(tower + Vector3(0, 5.0, 0), Vector3(1.6, 10.0, 1.6), Color(0.55, 0.5, 0.45), 0.0, "brick")
-	_block(tower + Vector3(0, 10.4, 0), Vector3(2.2, 0.8, 2.2), Color(0.3, 0.25, 0.22))
-	for face in 4:
-		var clock := Node3D.new()
-		clock.position = tower + Vector3(0, 9.0, 0)
-		clock.rotation.y = face * PI / 2.0
-		build_root.add_child(clock)
-		_panel(clock, Vector3(0, 0, 0.82), Vector3(1.2, 1.2, 0.05), white)
-		_panel(clock, Vector3(0, 0.2, 0.86), Vector3(0.05, 0.4, 0.03), Color(0.1, 0.1, 0.1))
-		_panel(clock, Vector3(0.15, 0.0, 0.86), Vector3(0.3, 0.05, 0.03), Color(0.1, 0.1, 0.1))
-	_sign("CLAUDE TAG\nCITY", Vector3(-ARENA - 19.0, 2.6, 6.0), PI / 2.0, 0.006)
-	# an overpass between two buildings
-	_block(Vector3(-ARENA - 15.9, 4.4, 0), Vector3(2.4, 0.25, 22.0), Color(0.45, 0.4, 0.38), 0.0, "rock")
-	for z in [-9.0, -3.0, 3.0, 9.0]:
-		_block(Vector3(-ARENA - 14.9, 4.9, z), Vector3(0.08, 0.9, 0.08), Color(0.2, 0.2, 0.22))
-		_block(Vector3(-ARENA - 16.9, 4.9, z), Vector3(0.08, 0.9, 0.08), Color(0.2, 0.2, 0.22))
-	# the way to the beach
-	var beach_board := Node3D.new()
-	beach_board.position = Vector3(-ARENA - 11.0, 0, 7.0)
-	beach_board.rotation.y = PI
-	build_root.add_child(beach_board)
-	_panel(beach_board, Vector3(0, 1.2, -0.05), Vector3(1.6, 0.9, 0.06), Color(0.15, 0.3, 0.45))
-	_text("BEACH TRIP", Vector3(0, 1.45, 0.0), beach_board, 0.004)
-	_button(beach_board, Vector3(0, 1.1, 0.04), "GO", Color(0.9, 0.7, 0.2), "goto", "beach", 0.5)
-
-# cars, neon, fire escapes, rooftop tanks, billboards, traffic lights and street clutter
-func _revamp_city() -> void:
-	var neon := [Color(1.0, 0.2, 0.6), Color(0.2, 0.9, 1.0), Color(0.6, 0.4, 1.0), Color(1.0, 0.8, 0.2), Color(0.3, 1.0, 0.5)]
-	var steel := Color(0.55, 0.57, 0.62)
-	var n := 0
-	for side in [-1.0, 1.0]:
-		for i in 4:
-			var x := -ARENA - 4.5 - i * 5.4
-			var height := 4.0 + ((i * 3 + int(side > 0) * 2) % 5)
-			var turn := 0.0 if side < 0 else PI
-			# neon strip above the shop sign
-			_neon(Vector3(x, 3.5, side * 11.46), Vector3(3.2, 0.07, 0.05), neon[n % 5])
-			# fire escape zigzag
-			if i % 2 == 1:
-				_block(Vector3(x - 1.2, 2.3, side * 11.1), Vector3(1.8, 0.12, 0.8), steel)
-				_block(Vector3(x + 1.0, 3.9, side * 11.1), Vector3(1.8, 0.12, 0.8), steel)
-				if height > 6.0:
-					_block(Vector3(x - 1.2, 5.5, side * 11.1), Vector3(1.8, 0.12, 0.8), steel)
-				_block(Vector3(x - 0.1, 1.15, side * 11.1), Vector3(0.1, 2.3, 0.1), Color(0.3, 0.3, 0.34))
-			# rooftop water tank
-			_trunk(Vector3(x + 1.0, height + 0.25, side * 13.5), 0.8, 1.5, Color(0.45, 0.3, 0.2))
-			_cone(0.9, 0.0, 0.5, _material(Color(0.3, 0.2, 0.15)), Vector3(x + 1.0, height + 2.0, side * 13.5), build_root)
-			# a billboard on every other roof
-			if i % 2 == 0:
-				var board := Node3D.new()
-				board.position = Vector3(x, height + 0.4, side * 12.3)
-				board.rotation.y = turn
-				build_root.add_child(board)
-				_panel(board, Vector3(0, 1.3, 0), Vector3(3.6, 1.8, 0.12), Color(0.08, 0.08, 0.12))
-				var ad := _text(["CLAUDE COLA", "KITTEN CAFE", "TAG TOURS", "FISH & CHIPS"][n % 4], Vector3(0, 1.3, 0.08), board, 0.009)
-				ad.modulate = neon[(n + 1) % 5]
-				_panel(board, Vector3(-1.2, 0.2, 0), Vector3(0.1, 0.4, 0.1), steel)
-				_panel(board, Vector3(1.2, 0.2, 0), Vector3(0.1, 0.4, 0.1), steel)
-			n += 1
-	# parked cars along the street
-	var paints := [Color(0.9, 0.75, 0.1), Color(0.75, 0.15, 0.15), Color(0.2, 0.4, 0.75), Color(0.85, 0.85, 0.88), Color(0.2, 0.6, 0.35)]
-	var slots := [Vector3(-ARENA - 4.0, 0, -6.9), Vector3(-ARENA - 15.0, 0, -7.4), Vector3(-ARENA - 5.0, 0, 7.2), Vector3(-ARENA - 16.0, 0, 7.4)]
-	for k in slots.size():
-		var at: Vector3 = slots[k]
-		var paint: Color = paints[k]
-		_block(at + Vector3(0, 0.55, 0), Vector3(3.8, 0.7, 1.7), paint, 0.0, "rock")
-		_block(at + Vector3(-0.2, 1.1, 0), Vector3(2.0, 0.5, 1.5), paint, 0.0, "rock")
-		_panel(build_root, at + Vector3(-0.2, 1.12, 0), Vector3(2.02, 0.32, 1.52), Color(0.55, 0.75, 0.9))
-		for wx in [-1.2, 1.2]:
-			for wz in [-0.85, 0.85]:
-				_cone(0.32, 0.32, 0.2, _material(Color(0.05, 0.05, 0.05)), at + Vector3(wx, 0.3, wz), build_root).rotation.x = PI / 2.0
-		_ball(0.1, _glow(Color(1.0, 0.95, 0.7)), at + Vector3(1.9, 0.6, 0.5), build_root)
-		_ball(0.1, _glow(Color(1.0, 0.95, 0.7)), at + Vector3(1.9, 0.6, -0.5), build_root)
-	# traffic lights at the crossing
-	for side in [-1.0, 1.0]:
-		var post := Vector3(-ARENA - 4.4, 0, side * 6.6)
-		_trunk(post, 0.07, 3.4, Color(0.15, 0.15, 0.18))
-		_block(post + Vector3(0, 3.1, 0), Vector3(0.35, 1.0, 0.3), Color(0.08, 0.08, 0.1))
-		for k in 3:
-			_ball(0.09, _glow([Color(1.0, 0.1, 0.1), Color(1.0, 0.8, 0.1), Color(0.1, 1.0, 0.2)][k]), post + Vector3(0.0, 3.4 - k * 0.3, 0.17), build_root)
-	# hydrants, dumpsters, bins and bollards
-	for spot in [Vector2(-ARENA - 9.5, -6.4), Vector2(-ARENA - 20.0, 6.4), Vector2(-ARENA - 10.0, 6.4)]:
-		_trunk(Vector3(spot.x, 0, spot.y), 0.14, 0.7, Color(0.85, 0.15, 0.1))
-		_ball(0.15, _material(Color(0.85, 0.15, 0.1)), Vector3(spot.x, 0.75, spot.y), build_root)
-	for z in [-10.4, 10.4]:
-		_block(Vector3(-ARENA - 10.0, 0.6, z), Vector3(2.0, 1.2, 1.1), Color(0.15, 0.4, 0.25), 0.0, "rock")
-		_block(Vector3(-ARENA - 10.0, 1.25, z), Vector3(2.1, 0.1, 1.2), Color(0.1, 0.25, 0.15))
-	for k in 10:
-		_trunk(Vector3(-ARENA - 2.0 - k * 3.2, 0, 4.3 * (1 if k % 2 == 0 else -1)), 0.08, 0.7, Color(0.9, 0.8, 0.1))
-	# scaffolding to climb beside the clock tower
-	for dz in [10.2, 11.2]:
-		for dx in [-1.2, 1.2]:
-			_trunk(Vector3(-ARENA - 15.3 + dx, 0, dz), 0.05, 6.0, steel)
-	for level in 4:
-		_block(Vector3(-ARENA - 15.3, 1.5 + level * 1.5, 10.7), Vector3(2.8, 0.1, 1.3), Color(0.5, 0.38, 0.22))
-	# a news stand and a kiosk
-	_block(Vector3(-ARENA - 3.0, 0.55, -9.9), Vector3(2.0, 1.1, 1.0), Color(0.8, 0.45, 0.2))
-	_panel(build_root, Vector3(-ARENA - 3.0, 1.7, -9.9), Vector3(2.4, 0.08, 1.5), Color(0.85, 0.2, 0.2))
-	_text("NEWS", Vector3(-ARENA - 3.0, 1.15, -9.37), build_root, 0.006)
-
-# glass roof trusses, stars, and two levels of balconies like the mall in the real city
-func _atrium(centre: float) -> void:
-	var steel := Color(0.14, 0.15, 0.2)
-	for k in 7:
-		var x := -ARENA - 3.0 - k * 5.2
-		_panel(build_root, Vector3(x, 12.0, 0), Vector3(0.3, 0.3, CITY_HALF * 2.0), steel)
-		_panel(build_root, Vector3(x, 11.4, -8.0), Vector3(0.2, 1.2, 0.2), steel)
-		_panel(build_root, Vector3(x, 11.4, 8.0), Vector3(0.2, 1.2, 0.2), steel)
-	for z in [-8.0, 0.0, 8.0]:
-		_panel(build_root, Vector3(centre, 12.0, z), Vector3(CITY_LONG, 0.3, 0.3), steel)
+		_panel(build_root, Vector3(_u(2.0 + k * 5.5), 15.6, 0), Vector3(0.3, 0.4, CITY_HALF * 2.0), steel)
+	for z in [-14.0, -7.0, 0.0, 7.0, 14.0]:
+		_panel(build_root, Vector3(centre, 15.6, z), Vector3(CITY_LONG, 0.3, 0.3), steel)
 	var glass := StandardMaterial3D.new()
-	glass.albedo_color = Color(0.4, 0.6, 0.9, 0.1)
+	glass.albedo_color = Color(0.5, 0.75, 1.0, 0.18)
 	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	var pane := BoxMesh.new()
 	pane.size = Vector3(CITY_LONG - 1.0, 0.05, CITY_HALF * 2.0)
-	_mesh(pane, glass, Vector3(centre, 12.2, 0), build_root)
-	var random := RandomNumberGenerator.new()
-	random.seed = 5
-	for k in 160:
-		var tint := Color(0.85, 0.9, 1.0) if k % 5 else Color(1.0, 0.95, 0.7)
-		_ball(0.1, _glow(tint), Vector3(centre + random.randf_range(-40.0, 40.0), random.randf_range(16.0, 45.0), random.randf_range(-40.0, 40.0)), build_root)
-	# balconies: a first floor and a second floor running along both shop fronts
-	for side in [-1.0, 1.0]:
-		_block(Vector3(-ARENA - 30.0, 4.3, side * 10.3), Vector3(30.0, 0.2, 2.0), Color(0.3, 0.3, 0.36), 0.0, "rock")
-		_neon(Vector3(-ARENA - 30.0, 5.0, side * 9.4), Vector3(30.0, 0.05, 0.05), Color(0.2, 0.9, 1.0) if side < 0 else Color(1.0, 0.2, 0.6))
-		_block(Vector3(-ARENA - 30.0, 8.0, side * 10.6), Vector3(26.0, 0.2, 1.6), Color(0.3, 0.3, 0.36), 0.0, "rock")
-		_neon(Vector3(-ARENA - 30.0, 8.7, side * 9.9), Vector3(26.0, 0.05, 0.05), Color(1.0, 0.8, 0.2))
-		for k in 6:
-			_trunk(Vector3(-ARENA - 5.0 - k * 5.4, 0, side * 9.5), 0.1, 8.0, steel)
-		# ramps of steps up to each floor
-		for step in 8:
-			_block(Vector3(-ARENA - 3.2, 0.5 + step * 0.5, side * (4.6 + step * 0.35)), Vector3(1.6, 0.2, 0.9), Color(0.35, 0.35, 0.4))
-	_sign("MALL  FLOOR 1", Vector3(-ARENA - 6.0, 6.0, -9.4), 0.0, 0.004)
-	_sign("MALL  FLOOR 2", Vector3(-ARENA - 6.0, 9.6, 9.9), PI, 0.004)
+	_mesh(pane, glass, Vector3(centre, 15.85, 0), build_root)
 
+	# upper floors run along both sides, the concourse stays open in the middle
+	for fy in [5.0, 10.0]:
+		for side in [-1.0, 1.0]:
+			_block(Vector3(centre, fy - 0.2, side * 15.0), Vector3(CITY_LONG, 0.4, 14.0), Color(0.75, 0.74, 0.8), 0.0, "rock")
+			_panel(build_root, Vector3(centre, fy + 0.01, side * 15.0), Vector3(CITY_LONG - 0.6, 0.02, 13.4), Color(0.88, 0.86, 0.9))
+			_neon(Vector3(centre, fy + 0.05, side * 8.0), Vector3(CITY_LONG - 2.0, 0.05, 0.08), Color(0.2, 0.9, 1.0) if side < 0 else Color(1.0, 0.25, 0.65))
+		var names := ["SHOES", "MUSIC", "TOYS", "SPORTS"] if fy < 6.0 else ["BOOKS", "GAMES", "PETS", "CANDY"]
+		for k in 4:
+			for side in [-1.0, 1.0]:
+				var tint := Color.from_hsv(fmod(k * 0.2 + (0.5 if side > 0 else 0.0) + fy * 0.03, 1.0), 0.6, 1.0)
+				_shop_sign(names[(k + (2 if side > 0 else 0)) % 4], Vector3(_u(13.0 + k * 14.0), fy + 2.6, side * (CITY_HALF - 0.1)), PI if side > 0 else 0.0, tint, 4.6)
+				_panel(build_root, Vector3(_u(13.0 + k * 14.0), fy + 1.0, side * (CITY_HALF - 0.1)), Vector3(8.0, 2.0, 0.1), tint.darkened(0.5))
+				_sofa(Vector3(_u(13.0 + k * 14.0), fy, side * 17.0), 0.0 if side > 0 else PI, tint.darkened(0.2))
+	# ramps and bridges between the floors
+	_rail(5.0, 1.0, [[26.0, 36.0]])
+	_rail(5.0, -1.0, [[32.0, 36.0]])
+	_rail(10.0, 1.0, [[52.0, 58.0]])
+	_rail(10.0, -1.0, [[52.0, 58.0]])
+	_slab(Vector3(_u(10.0), 0.0, 5.0), Vector3(_u(26.0), 5.0, 5.0), 5.0, 0.5, Color(0.55, 0.6, 0.75))
+	_block(Vector3(_u(29.0), 4.8, 5.5), Vector3(6.0, 0.4, 5.0), Color(0.75, 0.74, 0.8), 0.0, "rock")
+	_block(Vector3(_u(34.0), 4.8, 0), Vector3(4.0, 0.4, 16.0), Color(0.75, 0.74, 0.8), 0.0, "rock")
+	_slab(Vector3(_u(36.0), 5.0, -5.0), Vector3(_u(52.0), 10.0, -5.0), 5.0, 0.5, Color(0.75, 0.55, 0.65))
+	_block(Vector3(_u(55.0), 9.8, 0), Vector3(6.0, 0.4, 16.0), Color(0.75, 0.74, 0.8), 0.0, "rock")
+	for fy in [5.0, 10.0]:
+		_neon(Vector3(_u(34.0) if fy < 6.0 else _u(55.0), fy + 0.05, 0), Vector3(0.06, 0.04, 15.0), Color(1.0, 0.85, 0.2))
+
+	# ground floor shops: the first on the left is the Nice Kitten Store
+	var shops := [["CAFE", Color(0.85, 0.5, 0.25)], ["PIZZA", Color(0.9, 0.25, 0.2)], ["BAKERY", Color(0.95, 0.7, 0.3)], ["FOOD COURT", Color(0.3, 0.7, 0.4)]]
+	for k in 4:
+		_shop(6.0 + k * 14.0, 1.0, shops[k][0], shops[k][1])
+	var left := [["ARCADE", Color(0.5, 0.35, 0.9)], ["BANK", Color(0.3, 0.55, 0.85)], ["CINEMA", Color(0.8, 0.25, 0.5)]]
+	for k in 3:
+		_shop(20.0 + k * 14.0, -1.0, left[k][0], left[k][1])
+	_build_store()
+	# fountain, planters, directory
+	var middle := Vector3(_u(30.0), 0, -5.0)
+	for i in 8:
+		var a := i * TAU / 8.0
+		_block(middle + Vector3(sin(a) * 2.2, 0.25, cos(a) * 2.2), Vector3(1.75, 0.5, 0.35), Color(0.7, 0.7, 0.75), a, "rock")
+	_panel(build_root, middle + Vector3.UP * 0.15, Vector3(3.6, 0.1, 3.6), Color(0.25, 0.6, 0.9))
+	_trunk(middle, 0.35, 2.6, Color(0.7, 0.7, 0.75))
+	_ball(0.6, _material(Color(0.4, 0.7, 1.0)), middle + Vector3.UP * 2.9, build_root)
+	for k in 6:
+		var at := Vector3(_u(40.0 + k * 4.0), 0, 3.0 if k % 2 == 0 else 6.0)
+		_block(at + Vector3(0, 0.4, 0), Vector3(1.2, 0.8, 1.2), Color(0.6, 0.42, 0.22))
+		_trunk(at + Vector3(0, 0.8, 0), 0.1, 1.6, Color(0.4, 0.28, 0.15))
+		_ball(0.7, _material(Color(0.2, 0.6, 0.3)), at + Vector3(0, 2.7, 0), build_root)
+	_sign("WELCOME TO THE MALL\nNICE KITTEN STORE: first shop on the left\nFloors 2 and 3: take the ramps", Vector3(_u(3.0), 2.4, 3.0), PI / 2.0, 0.004)
+	_shop_sign("MALL", Vector3(_u(2.0), 6.8, 0), PI / 2.0, Color(1.0, 0.8, 0.2), 4.0, 0.012)
+
+# the Nice Kitten Store: sixteen pedestals, each with a hanging tag you pull down to buy
 func _build_store() -> void:
-	var front := -ARENA - 22.0
-	var back := -ARENA - CITY_LONG + 0.5
-	var inside := (front + back) / 2.0
-	var deep := front - back
+	var u0 := 6.0
+	var w := 14.0
+	var mid := _u(u0 + w / 2.0)
 	var brick := Color(0.45, 0.2, 0.18)
-	for side in [-1.0, 1.0]:
-		_block(Vector3(inside, 2.25, side * 8.0), Vector3(deep, 4.5, 0.5), brick, 0.0, "brick")
-		_block(Vector3(front, 2.25, side * 5.0), Vector3(0.5, 4.5, 6.0), brick, 0.0, "brick")
-	_block(Vector3(front, 3.6, 0), Vector3(0.5, 1.8, 4.0), brick, 0.0, "brick")
-	_block(Vector3(inside, 4.7, 0), Vector3(deep + 0.5, 0.4, 16.5), Color(0.3, 0.2, 0.14))
-	_panel(build_root, Vector3(inside, 0.01, 0), Vector3(deep, 0.02, 15.5), Color(0.5, 0.33, 0.2))
-
-	var name_board := Node3D.new()
-	name_board.position = Vector3(front + 0.32, 3.7, 0)
-	name_board.rotation.y = PI / 2.0
-	build_root.add_child(name_board)
 	var pink := Color(1.0, 0.15, 0.65)
-	_panel(name_board, Vector3.ZERO, Vector3(7.4, 1.25, 0.08), Color(0.05, 0.03, 0.08))
-	for edge in [Vector3(0, 0.6, 0.06), Vector3(0, -0.6, 0.06)]:
-		var strip := BoxMesh.new()
-		strip.size = Vector3(7.3, 0.07, 0.05)
-		_mesh(strip, _glow(pink), edge, name_board)
-	for edge in [Vector3(-3.62, 0, 0.06), Vector3(3.62, 0, 0.06)]:
-		var strip := BoxMesh.new()
-		strip.size = Vector3(0.07, 1.25, 0.05)
-		_mesh(strip, _glow(pink), edge, name_board)
-	var neon_name := _text("NICE KITTEN STORE", Vector3(0, 0, 0.08), name_board, 0.0115)
-	neon_name.modulate = Color(1.0, 0.45, 0.85)
-	neon_name.outline_modulate = Color(0.7, 0.0, 0.4)
-	neon_name.outline_size = 14
-	# neon figures either side, and a column of balloons
-	var glows := [Color(0.2, 1.0, 0.4), Color(0.2, 0.9, 1.0), Color(1.0, 0.9, 0.2), Color(0.8, 0.3, 1.0)]
+	for edge in [u0, u0 + w]:
+		_block(Vector3(_u(edge), 2.4, -15.0), Vector3(0.3, 4.8, 14.0), brick, 0.0, "brick")
 	for side in [-1.0, 1.0]:
-		for k in 3:
-			var bar := BoxMesh.new()
-			bar.size = Vector3(0.06, 1.5, 0.16)
-			var tube := _mesh(bar, _glow(glows[(k + int(side > 0) * 2) % 4]), Vector3(front + 0.5, 2.0, side * (3.4 - k * 0.5)), build_root)
-			tube.rotation.x = side * (0.25 - k * 0.25)
-		for k in 9:
-			_ball(0.28, _glow([Color(1.0, 0.3, 0.3), Color(1.0, 0.8, 0.2), Color(0.3, 0.9, 0.4), Color(0.3, 0.6, 1.0), Color(0.8, 0.3, 1.0)][k % 5]), Vector3(front + 0.7, 0.4 + k * 0.38, side * (5.5 + sin(k) * 0.12)), build_root)
-
-	# items on stands along both walls
+		_block(Vector3(mid + side * 5.0, 2.4, -8.0), Vector3(4.0, 4.8, 0.3), brick, 0.0, "brick")
+	_block(Vector3(mid, 4.2, -8.0), Vector3(6.0, 1.2, 0.3), brick, 0.0, "brick")
+	_panel(build_root, Vector3(mid, 0.03, -15.0), Vector3(w - 0.4, 0.02, 13.8), Color(0.5, 0.33, 0.2))
+	_shop_sign("NICE KITTEN STORE", Vector3(mid, 4.3, -7.75), 0.0, pink, 6.0, 0.011)
+	for k in 6:
+		_ball(0.28, _glow([Color(1.0, 0.3, 0.3), Color(1.0, 0.8, 0.2), Color(0.3, 0.9, 0.4), Color(0.3, 0.6, 1.0), Color(0.8, 0.3, 1.0)][k % 5]), Vector3(mid + (3.6 if k < 3 else -3.6), 0.4 + (k % 3) * 0.4, -7.4), build_root)
+	pull_tags.clear()
 	for i in ITEMS.size():
-		var side := -1.0 if i < ITEMS.size() / 2 else 1.0
-		var slot := i % (ITEMS.size() / 2)
+		var item: String = ITEMS[i]
 		var stand := Node3D.new()
-		stand.position = Vector3(front - 1.8 - (slot % 4) * 2.2, 0, side * (6.8 - (slot / 4) * 2.7))
-		stand.rotation.y = 0.0 if side < 0 else PI
+		stand.position = Vector3(_u(u0 + 0.9 + (i % 8) * 1.75), 0, -20.6 + (i / 8) * 6.0)
 		build_root.add_child(stand)
-		_panel(stand, Vector3(0, 0.22, 0), Vector3(0.9, 0.44, 0.7), Color(0.22, 0.14, 0.1))
-		_panel(stand, Vector3(0, 0.46, 0), Vector3(1.0, 0.04, 0.8), Color(0.75, 0.6, 0.2))
-		var model := _item(ITEMS[i])
-		var offset: Vector3 = model.get_meta("middle")
-		model.scale = Vector3.ONE * 1.5
-		model.position = Vector3(0, 0.95, 0) - offset * 1.5
-		stand.add_child(model)
-		_text(ITEMS[i] + "\nFREE", Vector3(0, 1.45, 0), stand, 0.004)
-		_button(stand, Vector3(0, 0.55, 0.55), "TRY ON", Color(0.2, 0.3, 0.55), "try", ITEMS[i], 0.45)
-
-	# checkout: claim what you're trying on
+		_block(stand.position + Vector3(0, 0.3, 0), Vector3(0.9, 0.6, 0.7), Color(0.22, 0.14, 0.1))
+		_panel(stand, Vector3(0, 0.62, 0), Vector3(1.0, 0.04, 0.8), Color(0.75, 0.6, 0.2))
+		var cat := _critter(skin)
+		cat.scale = Vector3.ONE * 0.55
+		cat.position = Vector3(0, 0.64, 0)
+		cat.get_node("Tag").text = ""
+		stand.add_child(cat)
+		_dress(cat, [item])
+		_text(item, Vector3(0, 1.55, 0), stand, 0.0038)
+		# the hanging tag: grab it with a grip and pull it down
+		_panel(stand, Vector3(0.62, 1.64, 0.15), Vector3(0.05, 0.04, 0.3), Color(0.6, 0.6, 0.65))
+		var tag := Node3D.new()
+		var rest := Vector3(0.62, 1.1, 0.3)
+		tag.position = rest
+		stand.add_child(tag)
+		var rope := _panel(tag, Vector3.ZERO, Vector3(0.015, 1.0, 0.015), Color(0.9, 0.9, 0.9))
+		_panel(tag, Vector3.ZERO, Vector3(0.3, 0.22, 0.03), Color(0.95, 0.75, 0.15))
+		var label := _text("", Vector3(0, 0, 0.02), tag, 0.0026)
+		label.modulate = Color(0.1, 0.05, 0.0)
+		label.outline_size = 0
+		pull_tags.append({"node": tag, "rope": rope, "label": label, "item": item, "rest": rest, "grab": -1, "cool": 0.0})
+	# colour codes
 	var counter := Node3D.new()
-	counter.position = Vector3(back + 1.6, 0, 0)
+	counter.position = Vector3(_u(19.7), 0, -11.5)
 	counter.rotation.y = PI / 2.0
 	build_root.add_child(counter)
-	_panel(counter, Vector3(0, 0.3, -0.25), Vector3(3.6, 0.6, 0.4), Color(0.28, 0.17, 0.1))
-	_panel(counter, Vector3(1.2, 0.85, -0.3), Vector3(0.6, 0.45, 0.35), Color(0.66, 0.62, 0.5))
-	_text("CHECKOUT\ntry things on, then CLAIM", Vector3(0, 1.95, -0.5), counter, 0.005)
-	_button(counter, Vector3(-0.5, 0.75, 0), "CLAIM", Color(0.1, 0.5, 0.18), "claim", null, 0.7)
-	_button(counter, Vector3(0.35, 0.75, 0), "CLEAR", Color(0.55, 0.15, 0.12), "clear_try", null, 0.55)
-	code_texts.append(_text("", Vector3(0, 1.55, -0.5), counter, 0.004))
+	_panel(counter, Vector3(0, 1.25, -0.05), Vector3(3.4, 0.95, 0.06), Color(0.25, 0.15, 0.3))
+	_text("COLOUR CODES", Vector3(0, 1.62, 0), counter, 0.004)
+	code_texts.append(_text("", Vector3(0, 1.46, 0), counter, 0.0035))
 	for i in CODES.size():
 		var code: String = CODES[i][1]
 		var shade := Color(int(code[0]) / 9.0, int(code[1]) / 9.0, int(code[2]) / 9.0)
-		_button(counter, Vector3(-1.25 + i * 0.5, 1.15, -0.3), "%s\n%s" % CODES[i], shade.darkened(0.25), "colour", code, 0.4)
-	# a turning display cat: see everything in your basket from every side before you claim it
-	var podium := MeshInstance3D.new()
-	var disc := CylinderMesh.new()
-	disc.top_radius = 1.1
-	disc.bottom_radius = 1.2
-	disc.height = 0.3
-	podium.mesh = disc
-	podium.material_override = _material(Color(0.75, 0.6, 0.2))
-	podium.position = Vector3(back + 2.6, 0.15, 3.8)
-	build_root.add_child(podium)
-	fitting = _critter(skin)
-	fitting.position = Vector3(back + 2.6, 0.3, 3.8)
-	fitting.scale = Vector3.ONE * 1.7
-	build_root.add_child(fitting)
-	basket = _text("", Vector3(back + 2.6, 3.4, 3.8), build_root, 0.0045)
-	basket.rotation.y = PI / 2.0
-	basket.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		_button(counter, Vector3(-1.4 + i * 0.56, 1.1, 0), "%s\n%s" % CODES[i], shade.darkened(0.25), "colour", code, 0.5)
+	_text("PULL A TAG DOWN\nWITH GRIP TO BUY\nCOINS: win rounds and tag", Vector3(mid, 2.9, -7.5), build_root, 0.0035)
+
+func _in_store() -> bool:
+	var p := player.global_position
+	return area == Area.CITY and p.x < _u(4.0) and p.x > _u(22.0) and p.z < -5.0 and p.y < HIGH + 3.0
+
+func _check_tags() -> void:
+	if pull_tags.is_empty() or not _in_store():
+		return
+	var now := Time.get_ticks_msec() / 1000.0
+	for t in pull_tags:
+		var node: Node3D = t.node
+		var parent := node.get_parent() as Node3D
+		var rest: Vector3 = t.rest
+		var holder := -1
+		if now > t.cool:
+			for i in 2:
+				if hands[i].visible and grips[i] > 0.6 and (t.grab == i or (t.grab == -1 and hands[i].global_position.distance_to(node.global_position) < 0.2)):
+					holder = i
+		if holder == -1:
+			t.grab = -1
+			node.position = node.position.lerp(rest, 0.3)
+		else:
+			if t.grab == -1:
+				_buzz(holder, 0.3, 0.03)
+			t.grab = holder
+			node.position.y = clampf(parent.to_local(hands[holder].global_position).y, rest.y - 0.45, rest.y)
+			if rest.y - node.position.y > 0.28:
+				t.cool = now + 1.2
+				t.grab = -1
+				node.position = rest
+				_buy(t.item)
+		var drop: float = 1.64 - node.position.y
+		var rope := node.get_child(0) as Node3D
+		rope.scale.y = drop
+		rope.position.y = drop / 2.0
+
+func _tag_labels() -> void:
+	for t in pull_tags:
+		var price: int = PRICES.get(t.item, 0)
+		(t.label as Label3D).text = "OWNED" if t.item in owned else "PULL\n%d" % price
 
 func _build_wardrobe(pos: Vector3, turn: float) -> void:
 	var stand := Node3D.new()
@@ -1488,41 +1435,104 @@ func _build_wardrobe(pos: Vector3, turn: float) -> void:
 	stand.rotation.y = turn
 	build_root.add_child(stand)
 	stand_node = stand
-	_panel(stand, Vector3(0, 0.95, -0.12), Vector3(2.0, 1.55, 0.08), Color(0.25, 0.15, 0.3))
-	_text("WARDROBE", Vector3(0, 1.64, -0.05), stand, 0.0032)
-	code_texts.append(_text("", Vector3(0, 1.5, -0.05), stand, 0.0022))
-	for i in ITEMS.size():
-		_button(stand, Vector3(-0.72 + (i % 4) * 0.48, 1.3 - (i / 4) * 0.17, 0), ITEMS[i].replace(" ", "\n"), Color(0.2, 0.3, 0.5), "wear", ITEMS[i], 0.44)
-		wardrobe.append([ITEMS[i], buttons.back().node])
-	_button(stand, Vector3(0.72, 0.62, 0), "ADMIN", Color(0.6, 0.45, 0.1), "wear", "ADMIN", 0.44)
-	wardrobe.append(["ADMIN", buttons.back().node])
-	# colour bars: slide a paw along them
-	stand_swatch = _ball(0.001, _flat(Color.WHITE), Vector3(-0.78, 0.36, 0.0), stand)
+	var plum := Color(0.25, 0.15, 0.3)
+	_panel(stand, Vector3(0, 1.0, -0.12), Vector3(1.6, 1.9, 0.08), plum)
+	_text("WARDROBE", Vector3(-0.38, 1.88, -0.05), stand, 0.003)
+	stand_coins = _text("", Vector3(0.14, 1.88, -0.05), stand, 0.0024)
+	stand_tabs.clear()
+	for i in CATEGORIES.size():
+		_button(stand, Vector3(-0.57 + i * 0.38, 1.74, 0), CATEGORIES[i][0], Color(0.3, 0.25, 0.5), "stab", i, 0.36)
+		stand_tabs.append(buttons.back())
+	_button(stand, Vector3(0.66, 1.88, 0), "DEV", Color(0.85, 0.65, 0.1), "devroom", null, 0.2)
+	stand_dev = buttons.back()
+	stand_cells.clear()
+	for k in 6:
+		var x := -0.5 + (k % 3) * 0.5
+		var base := 1.2 - (k / 3) * 0.58
+		var cat := _critter(skin)
+		cat.scale = Vector3.ONE * 0.28
+		cat.position = Vector3(x, base, 0.02)
+		cat.get_node("Tag").text = ""
+		stand.add_child(cat)
+		var label := _text("", Vector3(x, base + 0.38, 0), stand, 0.0021)
+		_button(stand, Vector3(x, base - 0.07, 0), "WEAR", Color(0.2, 0.45, 0.25), "wear", "", 0.42)
+		stand_cells.append({"cat": cat, "label": label, "button": buttons.back(), "item": ""})
+	# colour bars on their own little board
+	var board := Node3D.new()
+	board.position = Vector3(1.35, 0, 0)
+	stand.add_child(board)
+	stand_board = board
+	_panel(board, Vector3(0, 1.0, -0.12), Vector3(1.0, 1.0, 0.08), plum)
+	_text("COLOUR", Vector3(0, 1.42, -0.05), board, 0.003)
+	code_texts.append(_text("", Vector3(0, 1.31, -0.05), board, 0.002))
+	stand_swatch = _ball(0.001, _flat(Color.WHITE), Vector3(0, 1.14, 0.0), board)
 	var square := BoxMesh.new()
-	square.size = Vector3(0.3, 0.3, 0.03)
+	square.size = Vector3(0.4, 0.18, 0.03)
 	stand_swatch.mesh = square
 	var inks := [Color(1, 0, 0), Color(0.3, 1, 0), Color(0, 0.2, 1)]
+	stand_sliders.clear()
 	for k in 3:
-		var y := 0.5 - k * 0.14
-		_panel(stand, Vector3(0.1, y, -0.04), Vector3(1.0, 0.03, 0.02), Color(0.12, 0.09, 0.09))
-		var handle := _ball(0.001, _flat(inks[k]), Vector3(-0.35, y, 0.0), stand)
+		var y := 0.92 - k * 0.14
+		_panel(board, Vector3(0, y, -0.04), Vector3(0.84, 0.03, 0.02), Color(0.12, 0.09, 0.09))
+		var handle := _ball(0.001, _flat(inks[k]), Vector3(-0.4, y, 0.0), board)
 		var knob := BoxMesh.new()
 		knob.size = Vector3(0.07, 0.1, 0.04)
 		handle.mesh = knob
 		stand_sliders.append({"handle": handle, "y": y})
 	var mirror := _critter(skin)
-	mirror.position = Vector3(1.7, 0, 0.5)
+	mirror.position = Vector3(2.2, 0, 0.4)
 	stand.add_child(mirror)
 	mirrors.append(mirror)
 
+func _stand_refresh() -> void:
+	if stand_node == null or stand_cells.is_empty():
+		return
+	stand_coins.text = "COINS: %d" % coins
+	stand_dev.node.visible = developer
+	for i in stand_tabs.size():
+		(stand_tabs[i].node as MeshInstance3D).material_override = _material(Color(0.6, 0.45, 0.9) if i == stand_tab else Color(0.3, 0.25, 0.5))
+	var items: Array = CATEGORIES[stand_tab][1].duplicate()
+	if not developer:
+		items.erase("ADMIN")
+	for k in stand_cells.size():
+		var cell: Dictionary = stand_cells[k]
+		var shown := k < items.size()
+		(cell.cat as Node3D).visible = shown
+		(cell.label as Label3D).visible = shown
+		var b: Dictionary = cell.button
+		(b.node as Node3D).visible = shown
+		if not shown:
+			continue
+		var item: String = items[k]
+		if cell.item != item:
+			cell.item = item
+			_dress(cell.cat, [item])
+			(cell.label as Label3D).text = item
+		b.value = item
+		var words := ""
+		var shade := Color.WHITE
+		if item in owned:
+			b.action = "wear"
+			words = "REMOVE" if item in worn else "WEAR"
+			shade = Color(0.5, 0.2, 0.2) if item in worn else Color(0.2, 0.45, 0.25)
+		else:
+			b.action = "need"
+			words = "%d COINS" % PRICES.get(item, 0)
+			shade = Color(0.45, 0.4, 0.15)
+		((b.node as Node3D).get_child(0) as Label3D).text = words
+		(b.node as MeshInstance3D).material_override = _material(shade)
+	_tag_labels()
+
 func _check_stand_sliders() -> void:
+	if stand_board == null:
+		return
 	for i in 2:
 		if not hands[i].visible:
 			continue
-		var at: Vector3 = stand_node.to_local(hands[i].global_position)
+		var at: Vector3 = stand_board.to_local(hands[i].global_position)
 		for k in 3:
-			if absf(at.y - stand_sliders[k].y) < 0.08 and at.x > -0.42 and at.x < 0.62 and absf(at.z) < 0.18:
-				var value := clampi(roundi((at.x + 0.35) / 0.9 * 9.0), 0, 9)
+			if absf(at.y - stand_sliders[k].y) < 0.06 and at.x > -0.5 and at.x < 0.5 and absf(at.z) < 0.18:
+				var value := clampi(roundi((at.x + 0.4) / 0.8 * 9.0), 0, 9)
 				if value != rgb[k]:
 					rgb[k] = value
 					_buzz(i, 0.3, 0.02)
@@ -1709,110 +1719,6 @@ func _ramp(pos: Vector3, size: Vector3, angle: float, c: Color) -> void:
 	_mesh(mesh, _material(c, "grass"), Vector3.ZERO, body)
 	build_root.add_child(body)
 
-func _build_beach() -> void:
-	var room := Node3D.new()
-	room.position = BEACH
-	add_child(room)
-	build_root = room
-	var sand := Color(0.94, 0.84, 0.58)
-	# sand, then the sea floor sloping away and flattening out
-	_block(Vector3(0, -0.5, -8), Vector3(90, 1, 44), sand, 0.0, "grass")
-	var drop := 5.0
-	var run := 26.0
-	var angle := atan2(drop, run)
-	var normal := Vector3(0, cos(angle), sin(angle))
-	_ramp(Vector3(0, -drop / 2.0, 14.0 + run / 2.0) - normal * 0.5, Vector3(90, 1, sqrt(run * run + drop * drop)), angle, sand)
-	_block(Vector3(0, -drop - 0.5, 60), Vector3(90, 1, 40), sand, 0.0, "grass")
-	for side in [-1.0, 1.0]:
-		_barrier(Vector3(side * 45.0, 10, 25), Vector3(1, 40, 120))
-	_barrier(Vector3(0, 10, -30.5), Vector3(92, 40, 1))
-	_barrier(Vector3(0, 10, 80.5), Vector3(92, 40, 1))
-	_barrier(Vector3(0, 25, 25), Vector3(92, 1, 120))
-
-	# the water: see-through from both sides
-	var sea := BoxMesh.new()
-	sea.size = Vector3(90, 6.0, 66)
-	var wet := StandardMaterial3D.new()
-	wet.albedo_color = Color(0.1, 0.5, 0.75, 0.55)
-	wet.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	wet.roughness = 0.1
-	wet.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_mesh(sea, wet, Vector3(0, WATER_Y - 3.0, 47), room)
-	_panel(room, Vector3(0, 0.02, 14.5), Vector3(90, 0.04, 0.6), Color(0.97, 0.97, 1.0))      # foam
-
-	var random := RandomNumberGenerator.new()
-	random.seed = 77
-	var bark := Color(0.5, 0.36, 0.2)
-	var leaf := _material(Color(0.15, 0.55, 0.2))
-	for n in 14:
-		var spot := Vector3(random.randf_range(-40.0, 40.0), 0, random.randf_range(-27.0, 8.0))
-		if absf(spot.x) < 6.0 and spot.z > -12.0:
-			continue
-		_trunk(spot, 0.2, 6.0, bark)
-		for k in 7:
-			var pivot := Node3D.new()
-			pivot.position = spot + Vector3(0, 6.0, 0)
-			pivot.rotation.y = k * TAU / 7.0
-			room.add_child(pivot)
-			var frond := BoxMesh.new()
-			frond.size = Vector3(0.45, 0.04, 2.6)
-			var piece := _mesh(frond, leaf, Vector3(0, -0.25, 1.2), pivot)
-			piece.rotation.x = 0.35
-		_ball(0.25, _material(Color(0.4, 0.25, 0.12)), spot + Vector3(0.2, 5.8, 0), room)
-	# umbrellas and towels
-	var shades := [Color(0.9, 0.2, 0.2), Color(0.2, 0.6, 0.9), Color(0.95, 0.8, 0.2), Color(0.3, 0.75, 0.4)]
-	for n in 8:
-		var spot := Vector3(-30.0 + n * 8.5, 0, -4.0 + (n % 3) * 3.5)
-		_trunk(spot, 0.04, 2.3, Color(0.9, 0.9, 0.9))
-		_cone(1.3, 0.0, 0.55, _material(shades[n % 4]), spot + Vector3(0, 2.5, 0), room)
-		_panel(room, spot + Vector3(0.9, 0.015, 0.8), Vector3(1.5, 0.03, 0.8), shades[(n + 1) % 4])
-	# sandcastle
-	for n in 6:
-		_block(Vector3(18.0 + (n % 3) * 1.1, 0.3 + (n / 3) * 0.6, -14.0), Vector3(1.0, 0.6 + (n / 3) * 0.6, 1.0), Color(0.86, 0.75, 0.5), 0.0, "grass")
-	# lifeguard tower
-	var tower := Vector3(-14.0, 0, 3.0)
-	for dx in [-1.0, 1.0]:
-		for dz in [-1.0, 1.0]:
-			_trunk(tower + Vector3(dx * 1.0, 0, dz * 1.0), 0.1, 2.6, Color(0.9, 0.9, 0.9))
-	_block(tower + Vector3(0, 2.7, 0), Vector3(2.6, 0.2, 2.6), Color(0.9, 0.9, 0.9))
-	_cone(2.0, 0.0, 1.0, _material(Color(0.9, 0.2, 0.2)), tower + Vector3(0, 4.4, 0), room)
-	_block(tower + Vector3(0, 0.3, 2.2), Vector3(1.4, 0.6, 1.0), Color(0.9, 0.9, 0.9))
-	_block(tower + Vector3(0, 0.9, 1.4), Vector3(1.4, 0.6, 1.0), Color(0.9, 0.9, 0.9))
-	_sign("LIFEGUARD", tower + Vector3(0, 1.2, -1.15), PI, 0.004)
-	# a pier out over the water, with a diving platform at the end
-	_block(Vector3(0, 0.15, 24.0), Vector3(3.6, 0.3, 52.0), Color(0.55, 0.38, 0.22))
-	for z in range(4, 50, 6):
-		var floor_y := 0.0 if z < 14 else (-drop * minf((z - 14.0) / run, 1.0))
-		for dx in [-1.6, 1.6]:
-			_trunk(Vector3(dx, floor_y - 0.2, z), 0.15, 0.2 - floor_y, bark)
-	_block(Vector3(0, 2.6, 46.0), Vector3(3.6, 0.3, 4.0), Color(0.6, 0.42, 0.25))
-	_block(Vector3(1.4, 0.9, 43.0), Vector3(0.8, 0.6, 1.0), Color(0.5, 0.35, 0.2))
-	_block(Vector3(1.4, 1.5, 44.4), Vector3(0.8, 0.6, 1.0), Color(0.5, 0.35, 0.2))
-	_block(Vector3(1.4, 2.1, 45.8), Vector3(0.8, 0.6, 1.0), Color(0.5, 0.35, 0.2))
-	_sign("DIVE IN!", Vector3(0, 3.5, 47.9), 0.0, 0.005)
-	# buoys, a floating beach ball, rocks
-	for n in 8:
-		var buoy := Vector3(-32.0 + n * 9.0, WATER_Y, 58.0 + (n % 2) * 6.0)
-		_ball(0.4, _material(Color(0.95, 0.2, 0.15) if n % 2 == 0 else Color(0.95, 0.95, 0.95)), buoy, room)
-	_ball(0.6, _material(Color(0.95, 0.4, 0.2)), Vector3(8, WATER_Y + 0.4, 36), room)
-	for n in 5:
-		_block(Vector3(-40.0 + n * 3.0, 0.8, 8.0 + n % 2 * 3.0), Vector3(2.5, 1.6 + n % 3 * 0.5, 2.0), Color(0.45, 0.45, 0.5), n * 0.7, "rock")
-	_dress_beach(room, drop)
-	# the sun
-	_ball(5.0, _flat(Color(1.0, 0.95, 0.6)), Vector3(10, 30, 150), room)
-
-	_sign("CLAUDE TAG BEACH", Vector3(0, 3.0, -24.4), 0.0, 0.008)
-	_sign("SWIM: sweep your paws\nthrough the water", Vector3(-6.0, 1.4, -17.0), 0.0, 0.004)
-	_sign("Water slows you down.\nPush off the bottom, too", Vector3(6.0, 1.4, -17.0), 0.0, 0.004)
-	var board := Node3D.new()
-	board.position = Vector3(0, 0, -22.0)
-	room.add_child(board)
-	_panel(board, Vector3(0, 0.55, -0.1), Vector3(1.8, 0.9, 0.06), Color(0.15, 0.3, 0.45))
-	_button(board, Vector3(-0.45, 0.55, 0), "STUMP", Color(0.2, 0.45, 0.2), "goto", "forest", 0.6)
-	_button(board, Vector3(0.45, 0.55, 0), "CITY", Color(0.3, 0.3, 0.55), "goto", "city", 0.6)
-	build_root = self
-
-# huts, volleyball, a bonfire, a wreck, a raft and a lighthouse
 # a rope or beam between two points
 func _rope(a: Vector3, b: Vector3, thick := 0.05, c := Color(0.55, 0.42, 0.25)) -> void:
 	var beam := BoxMesh.new()
@@ -1822,164 +1728,289 @@ func _rope(a: Vector3, b: Vector3, thick := 0.05, c := Color(0.55, 0.42, 0.25)) 
 	node.look_at_from_position((a + b) / 2.0, b, up)
 	node.position = (a + b) / 2.0
 
-# sandstone cliffs with a waterfall, a pirate ship in the bay, docks and ziplines
-func _cove(room: Node3D) -> void:
-	var random := RandomNumberGenerator.new()
-	random.seed = 31
-	var rocks := [Color(0.62, 0.5, 0.34), Color(0.5, 0.4, 0.28), Color(0.72, 0.6, 0.42), Color(0.56, 0.45, 0.3)]
-	for k in 15:
-		var height := random.randf_range(6.0, 13.0)
-		_block(Vector3(-45.0 + k * 6.4, height / 2.0, -28.5 + random.randf_range(-0.6, 0.6)), Vector3(7.5, height, 3.8), rocks[k % 4], random.randf_range(-0.25, 0.25), "grass")
-	for side in [-1.0, 1.0]:
-		for k in 5:
-			var height := random.randf_range(3.5, 9.0)
-			_block(Vector3(side * 41.5, height / 2.0, -22.0 + k * 6.0), Vector3(4.5, height, 7.0), rocks[(k + 1) % 4], random.randf_range(-0.2, 0.2), "grass")
-	# terraces of grass climbing the cliff
-	for step in 5:
-		_block(Vector3(6.0 + step * 6.0, 1.2 + step * 1.4, -25.2 - step * 0.2), Vector3(5.0, 0.6, 3.0), Color(0.35, 0.6, 0.25), 0.0, "grass")
-	_block(Vector3(-24.0, 1.6, -24.0), Vector3(7.0, 0.7, 3.5), Color(0.35, 0.6, 0.25), 0.0, "grass")
-	_block(Vector3(-30.0, 3.4, -25.0), Vector3(6.0, 0.7, 3.0), Color(0.35, 0.6, 0.25), 0.0, "grass")
-	# the waterfall
-	_block(Vector3(-10.0, 7.5, -28.8), Vector3(6.0, 15.0, 3.5), rocks[2], 0.0, "grass")
-	var fall := StandardMaterial3D.new()
-	fall.albedo_color = Color(0.25, 0.75, 1.0, 0.75)
-	fall.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	fall.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	var water := BoxMesh.new()
-	water.size = Vector3(3.0, 14.5, 0.5)
-	_mesh(water, fall, Vector3(-10.0, 7.5, -26.8), room)
-	var splash := BoxMesh.new()
-	splash.size = Vector3(10.0, 0.06, 6.0)
-	_mesh(splash, fall, Vector3(-10.0, 0.08, -24.0), room)
-	# the pirate ship, anchored in the bay
-	var ship := Vector3(-22.0, 0, 38.0)
-	var timber := Color(0.36, 0.22, 0.12)
-	var deck := Color(0.55, 0.4, 0.24)
-	_block(ship + Vector3(0, 0.4, 0), Vector3(5.5, 3.0, 14.0), timber, 0.0, "wood")
-	_block(ship + Vector3(0, 0.9, 8.0), Vector3(3.6, 2.4, 3.0), timber, 0.0, "wood")
-	_block(ship + Vector3(0, 1.3, 10.2), Vector3(1.8, 1.6, 2.0), timber, 0.0, "wood")
-	_block(ship + Vector3(0, 2.2, -5.5), Vector3(5.5, 2.4, 4.0), timber, 0.0, "wood")
-	_block(ship + Vector3(0, 1.95, 0), Vector3(5.0, 0.15, 13.0), deck, 0.0, "wood")
-	for dx in [-2.7, 2.7]:
-		_block(ship + Vector3(dx, 2.4, 0), Vector3(0.12, 0.9, 13.0), timber, 0.0, "wood")
-	var tops: Array[Vector3] = []
-	for m in 3:
-		var z := -3.0 + m * 4.5
-		var height := 12.0 - m * 1.2
-		_trunk(ship + Vector3(0, 1.9, z), 0.22, height, Color(0.3, 0.2, 0.12))
-		_panel(room, ship + Vector3(0, 1.9 + height - 2.0, z), Vector3(5.0, 0.15, 0.15), timber)
-		_panel(room, ship + Vector3(0, 1.9 + height - 4.4, z + 0.05), Vector3(4.6, 4.2, 0.08), Color(0.93, 0.9, 0.78))
-		_trunk(ship + Vector3(0, 1.9 + height - 0.4, z), 0.8, 0.2, timber)
-		tops.append(ship + Vector3(0, 1.9 + height, z))
-	for top in tops:
-		for corner in [Vector3(-2.7, 2.0, -1.0), Vector3(2.7, 2.0, -1.0), Vector3(-2.7, 2.0, 1.0), Vector3(2.7, 2.0, 1.0)]:
-			_rope(top - Vector3(0, 0.5, 0), ship + Vector3(corner.x, corner.y, top.z - ship.z + corner.z))
-	_rope(tops[0], tops[1])
-	_rope(tops[1], tops[2])
-	_rope(tops[2], ship + Vector3(0, 2.5, 12.0))
-	_sign("THE BLACK KITTEN", ship + Vector3(0, 4.2, -7.6), PI, 0.005)
-	# ziplines from the cliff to the masts
-	_rope(Vector3(-4.0, 11.0, -26.0), tops[0] + Vector3(0, -2.0, 0), 0.04, Color(0.8, 0.75, 0.6))
-	_rope(Vector3(-18.0, 9.0, -26.0), tops[1] + Vector3(0, -3.0, 0), 0.04, Color(0.8, 0.75, 0.6))
-	# docks out to the ship
-	var wood := Color(0.6, 0.43, 0.26)
-	_block(Vector3(-22.0, 0.12, 22.0), Vector3(3.0, 0.25, 16.0), wood)
-	_block(Vector3(-14.0, 0.12, 26.0), Vector3(12.0, 0.25, 3.0), wood)
-	for z in range(16, 30, 4):
-		for dx in [-1.4, 1.4]:
-			_trunk(Vector3(-22.0 + dx, -drop_floor(z), z), 0.12, drop_floor(z) + 0.1, Color(0.4, 0.28, 0.16))
-	_block(Vector3(-22.0, 0.9, 30.0), Vector3(1.4, 0.2, 2.4), wood)
+# ---------- the water park ----------
 
-# how deep the sea floor is under the dock at this z
-func drop_floor(z: float) -> float:
-	return 5.0 * clampf((z - 14.0) / 26.0, 0.0, 1.0)
-
-func _dress_beach(room: Node3D, drop: float) -> void:
-	var plank := Color(0.62, 0.45, 0.27)
-	var thatch := Color(0.78, 0.65, 0.3)
-	_cove(room)
-	# three beach huts with thatched roofs and a counter
-	var huts := [["SURF SHOP", -30.0, Color(0.2, 0.6, 0.8)], ["SNACKS", 22.0, Color(0.9, 0.5, 0.2)], ["RENTALS", 34.0, Color(0.3, 0.75, 0.45)]]
-	for hut in huts:
-		var at := Vector3(hut[1], 0, -19.0)
-		_block(at + Vector3(0, 1.2, -1.4), Vector3(3.4, 2.4, 0.2), hut[2], 0.0, "wood")
-		_block(at + Vector3(-1.6, 1.2, 0), Vector3(0.2, 2.4, 2.8), hut[2], 0.0, "wood")
-		_block(at + Vector3(1.6, 1.2, 0), Vector3(0.2, 2.4, 2.8), hut[2], 0.0, "wood")
-		_block(at + Vector3(0, 0.55, 1.5), Vector3(3.2, 1.1, 0.5), plank)
-		var roof := _panel(room, at + Vector3(0, 2.6, 0), Vector3(4.2, 0.18, 4.2), thatch)
-		roof.rotation.x = 0.12
-		_block(at + Vector3(0, 2.4, 0), Vector3(3.4, 0.1, 3.0), thatch)
-		_sign(hut[0], at + Vector3(0, 2.05, 1.9), 0.0, 0.005)
-		_panel(room, at + Vector3(-1.0, 1.3, 1.5), Vector3(0.6, 0.35, 0.05), Color(1, 1, 1))
-	# volleyball court
-	var court := Vector3(-14.0, 0, -8.0)
-	_panel(room, court + Vector3(0, 0.02, 0), Vector3(9.0, 0.02, 5.0), Color(0.9, 0.8, 0.5))
-	for dz in [-2.5, 2.5]:
-		_panel(room, court + Vector3(0, 0.035, dz), Vector3(9.0, 0.01, 0.1), Color.WHITE)
-	for dx in [-4.5, 4.5]:
-		_panel(room, court + Vector3(dx, 0.035, 0), Vector3(0.1, 0.01, 5.0), Color.WHITE)
-	for dz in [-2.6, 2.6]:
-		_trunk(court + Vector3(0, 0, dz), 0.05, 2.3, Color(0.85, 0.85, 0.85))
-	_panel(room, court + Vector3(0, 1.8, 0), Vector3(0.03, 0.9, 5.2), Color(0.95, 0.95, 0.95))
-	_ball(0.22, _material(Color(0.95, 0.95, 0.3)), court + Vector3(1.0, 0.22, 1.0), room)
-	# bonfire ring
-	var fire := Vector3(30.0, 0, -9.0)
-	for k in 8:
-		var a := k * TAU / 8.0
-		_block(fire + Vector3(sin(a) * 1.1, 0.2, cos(a) * 1.1), Vector3(0.5, 0.4, 0.5), Color(0.4, 0.4, 0.42), a, "rock")
-	_cone(0.45, 0.0, 1.0, _glow(Color(1.0, 0.5, 0.1)), fire + Vector3(0, 0.6, 0), room)
-	_cone(0.25, 0.0, 1.3, _glow(Color(1.0, 0.85, 0.2)), fire + Vector3(0, 0.75, 0), room)
-	for k in 3:
-		_block(fire + Vector3(sin(k * 2.1) * 2.0, 0.2, cos(k * 2.1) * 2.0), Vector3(2.0, 0.4, 0.5), plank, k * 2.1)
-	# tiki torches down the beach
-	for x in range(-36, 37, 12):
-		_trunk(Vector3(x, 0, -14.0), 0.05, 1.8, Color(0.45, 0.3, 0.15))
-		_cone(0.12, 0.0, 0.3, _glow(Color(1.0, 0.6, 0.15)), Vector3(x, 1.95, -14.0), room)
-	# loungers
-	for k in 5:
-		var at := Vector3(-8.0 + k * 4.5, 0, -2.0 + (k % 2) * 2.5)
-		_block(at + Vector3(0, 0.25, 0), Vector3(0.8, 0.12, 1.8), Color(0.95, 0.95, 0.95) if k % 2 == 0 else Color(0.2, 0.6, 0.85))
-		var back := _panel(room, at + Vector3(0, 0.6, -0.9), Vector3(0.8, 0.1, 0.9), Color(0.95, 0.95, 0.95) if k % 2 == 0 else Color(0.2, 0.6, 0.85))
-		back.rotation.x = 0.7
-	# starfish and shells
-	for k in 14:
-		var a := k * 2.4
-		_panel(room, Vector3(sin(a) * 20.0, 0.03, -5.0 + cos(a * 1.3) * 8.0), Vector3(0.25, 0.02, 0.25), Color(0.95, 0.5, 0.2) if k % 2 == 0 else Color(0.98, 0.9, 0.85)).rotation.y = a
-	# a floating raft with a diving board
-	var raft := Vector3(-18.0, WATER_Y - 0.1, 44.0)
-	_block(raft, Vector3(5.0, 0.35, 5.0), plank)
-	_block(raft + Vector3(0, 0.45, 2.0), Vector3(1.0, 0.1, 3.0), Color(0.9, 0.9, 0.95))
-	for dx in [-2.3, 2.3]:
-		_ball(0.35, _material(Color(0.95, 0.2, 0.15)), raft + Vector3(dx, -0.1, -2.6), room)
-	# a striped lighthouse
-	var tower := Vector3(-34.0, 0, -11.0)
-	_block(tower + Vector3(0, 0.6, 0), Vector3(5.0, 1.2, 5.0), Color(0.45, 0.45, 0.5), 0.2, "rock")
-	for k in 6:
-		_trunk(tower + Vector3(0, 1.2 + k * 2.0, 0), 1.6 - k * 0.12, 2.0, Color(0.95, 0.95, 0.95) if k % 2 == 0 else Color(0.85, 0.15, 0.15))
-	_trunk(tower + Vector3(0, 13.2, 0), 1.9, 0.3, Color(0.2, 0.2, 0.22))
-	_ball(0.9, _glow(Color(1.0, 0.95, 0.6)), tower + Vector3(0, 14.2, 0), room)
-	_cone(1.4, 0.0, 1.0, _material(Color(0.85, 0.15, 0.15)), tower + Vector3(0, 15.5, 0), room)
-	# a few more palms, leaning out over the sand
-	var random := RandomNumberGenerator.new()
-	random.seed = 12
-	var leaf := _material(Color(0.12, 0.6, 0.22))
-	for n in 8:
-		var base := Vector3(random.randf_range(-38.0, 38.0), 0, random.randf_range(-12.0, 4.0))
-		if absf(base.x) < 5.0 or base.distance_to(court) < 7.0 or base.distance_to(fire) < 4.0:
+# a floor with holes cut in it for pools. holes are [x0, x1, z0, z1]
+func _deck(x0: float, x1: float, z0: float, z1: float, holes: Array, c: Color) -> void:
+	var cuts := [z0, z1]
+	for h in holes:
+		cuts.append(h[2])
+		cuts.append(h[3])
+	cuts.sort()
+	for k in cuts.size() - 1:
+		var za: float = cuts[k]
+		var zb: float = cuts[k + 1]
+		if zb - za < 0.01:
 			continue
-		_trunk(base, 0.18, 5.0, Color(0.55, 0.4, 0.22))
-		for k in 8:
-			var pivot := Node3D.new()
-			pivot.position = base + Vector3(0, 5.0, 0)
-			pivot.rotation.y = k * TAU / 8.0
-			room.add_child(pivot)
-			var frond := BoxMesh.new()
-			frond.size = Vector3(0.5, 0.04, 2.8)
-			_mesh(frond, leaf, Vector3(0, -0.3, 1.3), pivot).rotation.x = 0.45
-		_ball(0.2, _material(Color(0.4, 0.25, 0.12)), base + Vector3(0.25, 4.8, 0), room)
-		_ball(0.2, _material(Color(0.4, 0.25, 0.12)), base + Vector3(-0.2, 4.8, 0.2), room)
+		var zm := (za + zb) / 2.0
+		var gaps := []
+		for h in holes:
+			if zm > h[2] and zm < h[3]:
+				gaps.append(h)
+		gaps.sort_custom(func(a, b): return a[0] < b[0])
+		var from := x0
+		for g in gaps + [[x1, x1, 0.0, 0.0]]:
+			if g[0] > from + 0.01:
+				_block(Vector3((from + g[0]) / 2.0, -2.0, zm), Vector3(g[0] - from, 4.0, zb - za), c, 0.0, "rock")
+			from = g[1]
 
-# shown once, high above the map
+# a giant slide through a list of points: a chute with side walls, and a push zone for the player
+func _slide(points: Array, c: Color) -> void:
+	for k in points.size() - 1:
+		var a: Vector3 = points[k]
+		var b: Vector3 = points[k + 1]
+		var d := (b - a).normalized()
+		var side := d.cross(Vector3.UP).normalized()
+		var more := b + d * 0.4
+		_slab(a, more, 3.0, 0.4, c)
+		for s in [-1.0, 1.0]:
+			_slab(a + side * s * 1.5 + Vector3.UP * 0.5, more + side * s * 1.5 + Vector3.UP * 0.5, 0.2, 0.6, c.lightened(0.3))
+		slide_segs.append([a + build_root.position, b + build_root.position])
+		if a.y > 4.0 and k % 2 == 0:
+			_trunk(Vector3(a.x, 0, a.z), 0.3, a.y - 0.45, Color(0.85, 0.85, 0.9))
+
+func _palm(at: Vector3) -> void:
+	_trunk(at, 0.18, 4.5, Color(0.5, 0.36, 0.2))
+	for k in 6:
+		var a := k * TAU / 6.0
+		var leaf := _ball(0.9, _material(Color(0.2, 0.6, 0.25)), at + Vector3(sin(a) * 0.9, 4.5, cos(a) * 0.9), build_root)
+		leaf.scale = Vector3(1.0, 0.18, 1.0)
+
+func _umbrella(at: Vector3, c: Color) -> void:
+	_trunk(at, 0.05, 2.2, Color(0.9, 0.9, 0.9))
+	_cone(1.4, 0.1, 0.5, _material(c), at + Vector3(0, 2.3, 0), build_root)
+	_block(at + Vector3(1.2, 0.2, 0), Vector3(0.7, 0.4, 1.8), Color(0.95, 0.95, 0.9))
+
+func _water_box(rect: Array) -> void:
+	var sea := BoxMesh.new()
+	sea.size = Vector3(rect[1] - rect[0], 2.0, rect[3] - rect[2])
+	var wet := StandardMaterial3D.new()
+	wet.albedo_color = Color(0.1, 0.6, 0.85, 0.55)
+	wet.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mesh(sea, wet, Vector3((rect[0] + rect[1]) / 2.0, WATER_Y - 1.0, (rect[2] + rect[3]) / 2.0), build_root)
+
+func _build_beach() -> void:
+	var room := Node3D.new()
+	room.position = BEACH
+	add_child(room)
+	build_root = room
+	slide_segs.clear()
+	var tile := Color(0.95, 0.85, 0.65)
+	var holes := []
+	for p in PARK_POOLS:
+		holes.append(p)
+	_deck(-58.0, 58.0, -42.0, 74.0, holes, tile)
+	_panel(room, Vector3(0, 0.012, 16.0), Vector3(114.0, 0.02, 56.0), Color(0.98, 0.9, 0.7))
+	# pool floors and the beach-style entry to the lagoon
+	_block(Vector3(0, -3.1, 46.0), Vector3(60, 1, 32), Color(0.4, 0.75, 0.85), 0.0, "rock")
+	_slab(Vector3(0, 0.0, 30.0), Vector3(0, -2.6, 41.0), 18.0, 0.5, Color(0.95, 0.88, 0.7))
+	for side in [-1.0, 1.0]:
+		_block(Vector3(side * 41.0, -2.5, 30.0), Vector3(14, 1, 16), Color(0.4, 0.75, 0.85), 0.0, "rock")
+	for p in PARK_POOLS:
+		_water_box(p)
+	for side in [-1.0, 1.0]:
+		_barrier(Vector3(side * 59.0, 12, 16), Vector3(1, 40, 120))
+	_barrier(Vector3(0, 12, -43.0), Vector3(120, 40, 1))
+	_barrier(Vector3(0, 12, 75.0), Vector3(120, 40, 1))
+	_barrier(Vector3(0, 27.5, 16), Vector3(120, 1, 120))
+	_ball(5.0, _flat(Color(1.0, 0.95, 0.6)), Vector3(10, 60, 250), room)
+
+	# the slide tower
+	_block(Vector3(0, 14.8, -34.0), Vector3(12, 0.4, 12), Color(0.85, 0.85, 0.9), 0.0, "rock")
+	for corner in [Vector2(-5.5, -39.5), Vector2(5.5, -39.5), Vector2(-5.5, -28.5), Vector2(5.5, -28.5)]:
+		_trunk(Vector3(corner.x, 0, corner.y), 0.5, 14.6, Color(0.85, 0.85, 0.9))
+	for side in [-1.0, 1.0]:
+		_block(Vector3(side * 5.9, 15.6, -34.0), Vector3(0.2, 1.2, 12), Color(0.5, 0.8, 1.0))
+	_block(Vector3(0, 15.6, -39.9), Vector3(12, 1.2, 0.2), Color(0.5, 0.8, 1.0))
+	_block(Vector3(3.5, 15.6, -28.1), Vector3(5.0, 1.2, 0.2), Color(0.5, 0.8, 1.0))
+	_slab(Vector3(-3.0, 0.0, 20.0), Vector3(-3.0, 15.0, -28.0), 3.4, 0.5, Color(0.55, 0.6, 0.8))
+	_sign("CLIMB THE RAMP TO THE SLIDES", Vector3(-3.0, 2.2, 18.0), 0.0, 0.004)
+	_slide([Vector3(-6.0, 15.0, -34.0), Vector3(-22.0, 10.5, -24.0), Vector3(-36.0, 6.0, -8.0), Vector3(-41.0, 2.5, 10.0), Vector3(-41.0, 0.9, 27.0)], Color(0.9, 0.25, 0.25))
+	_slide([Vector3(6.0, 15.0, -34.0), Vector3(22.0, 10.5, -24.0), Vector3(36.0, 6.0, -8.0), Vector3(41.0, 2.5, 10.0), Vector3(41.0, 0.9, 27.0)], Color(0.25, 0.45, 0.95))
+	_slide([Vector3(2.5, 15.0, -28.0), Vector3(2.5, 11.0, -14.0), Vector3(2.5, 6.0, 2.0), Vector3(2.5, 2.0, 18.0), Vector3(2.5, 1.0, 34.0)], Color(0.25, 0.8, 0.4))
+	_sign("RED SLIDE", Vector3(-8.5, 17.0, -34.0), PI / 2.0, 0.006)
+	_sign("BLUE SLIDE", Vector3(8.5, 17.0, -34.0), -PI / 2.0, 0.006)
+	_sign("GREEN SLIDE", Vector3(2.5, 17.0, -26.0), PI, 0.006)
+	_sign("WATER PARK", Vector3(0, 19.5, -40.0), 0.0, 0.016)
+
+	# the lagoon, palms, umbrellas and loungers
+	for k in 14:
+		_palm(Vector3(-52.0 + k * 8.0, 0, 70.0))
+	for k in 6:
+		_palm(Vector3(-54.0, 0, -36.0 + k * 10.0))
+		_palm(Vector3(54.0, 0, -36.0 + k * 10.0))
+	var shades := [Color(0.9, 0.25, 0.3), Color(0.25, 0.6, 0.9), Color(0.95, 0.75, 0.2), Color(0.3, 0.75, 0.45)]
+	for k in 8:
+		_umbrella(Vector3(-27.0 + k * 7.5, 0, 66.0), shades[k % 4])
+	for k in 6:
+		_umbrella(Vector3(-26.0 + k * 9.0, 0, 24.0), shades[(k + 1) % 4])
+	for k in 5:
+		_block(Vector3(-24.0 + k * 12.0, 0.2, 28.0), Vector3(0.8, 0.4, 2.0), Color(0.95, 0.95, 0.9))
+	# snack bar
+	_block(Vector3(-46.0, 0.55, 4.0), Vector3(2.0, 1.1, 8.0), Color(0.9, 0.5, 0.2))
+	_block(Vector3(-46.0, 2.6, 4.0), Vector3(3.0, 0.2, 9.0), Color(0.9, 0.3, 0.3))
+	_sign("SNACK BAR", Vector3(-44.4, 3.3, 4.0), -PI / 2.0, 0.006)
+	_sign("LAGOON\nsweep your paws to swim", Vector3(0, 1.6, 27.0), PI, 0.005)
+	_sign("PLUNGE POOLS", Vector3(-41.0, 2.6, 20.0), PI, 0.005)
+	_sign("PLUNGE POOLS", Vector3(41.0, 2.6, 20.0), PI, 0.005)
+	_build_arcade(room)
+
+	_sign("CLAUDE TAG WATER PARK", Vector3(14.0, 3.0, 14.0), PI, 0.008)
+	var board := Node3D.new()
+	board.position = Vector3(14.0, 0, 8.0)
+	board.rotation.y = PI
+	room.add_child(board)
+	_panel(board, Vector3(0, 0.55, -0.1), Vector3(1.8, 0.9, 0.06), Color(0.15, 0.3, 0.45))
+	_button(board, Vector3(-0.45, 0.55, 0), "STUMP", Color(0.2, 0.45, 0.2), "goto", "forest", 0.6)
+	_button(board, Vector3(0.45, 0.55, 0), "MALL", Color(0.3, 0.3, 0.55), "goto", "city", 0.6)
+	build_root = self
+
+# two arcade games on the east deck: whack-a-mole and hoops
+func _build_arcade(room: Node3D) -> void:
+	var neon := [Color(1.0, 0.2, 0.6), Color(0.2, 0.9, 1.0), Color(1.0, 0.85, 0.2), Color(0.5, 1.0, 0.4)]
+	_block(Vector3(50.0, 2.0, -8.0), Vector3(0.3, 4.0, 30.0), Color(0.25, 0.2, 0.4))
+	_block(Vector3(40.0, 4.2, -8.0), Vector3(20.0, 0.3, 30.0), Color(0.2, 0.15, 0.35))
+	for corner in [Vector2(30.0, -22.0), Vector2(30.0, 6.0)]:
+		_trunk(Vector3(corner.x, 0, corner.y), 0.25, 4.0, Color(0.7, 0.7, 0.8))
+	_shop_sign("ARCADE", Vector3(30.2, 3.4, -8.0), -PI / 2.0, neon[1], 6.0, 0.014)
+	for k in 7:
+		var at := Vector3(48.5, 0, -20.0 + k * 2.0)
+		_block(at + Vector3(0, 0.9, 0), Vector3(0.9, 1.8, 0.9), Color(0.15, 0.12, 0.3))
+		var screen := BoxMesh.new()
+		screen.size = Vector3(0.04, 0.6, 0.6)
+		_mesh(screen, _glow(neon[k % 4]), at + Vector3(-0.47, 1.3, 0), room)
+	# whack-a-mole
+	var table := Node3D.new()
+	table.position = Vector3(40.0, 0, 0)
+	room.add_child(table)
+	mole_table = table
+	_block(Vector3(40.0, 0.45, 0), Vector3(2.0, 0.9, 1.4), Color(0.4, 0.25, 0.5))
+	_panel(table, Vector3(0, 0.91, 0), Vector3(2.0, 0.04, 1.4), Color(0.2, 0.7, 0.3))
+	mole_nodes.clear()
+	mole_up.clear()
+	for k in 6:
+		var hole := Vector3(-0.6 + (k % 3) * 0.6, 0.93, -0.3 + (k / 3) * 0.6)
+		_panel(table, hole, Vector3(0.3, 0.03, 0.3), Color(0.05, 0.03, 0.03))
+		var mole := _ball(0.12, _material(Color(0.55, 0.35, 0.2)), hole - Vector3(0, 0.3, 0), table)
+		mole_nodes.append(mole)
+		mole_up.append(0.0)
+	mole_label = _text("WHACK-A-MOLE\npress START", Vector3(0, 1.75, 0.7), table, 0.005)
+	_button(table, Vector3(0, 1.1, 0.72), "START", Color(0.85, 0.25, 0.25), "mole", null, 0.5)
+	_sign("Touch the moles with your paws!", Vector3(40.0, 2.3, -1.2), 0.0, 0.0035)
+	# hoops
+	hoop_ring = room.position + Vector3(40.0, 2.6, -16.0)
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.22
+	ring.outer_radius = 0.27
+	_mesh(ring, _glow(Color(1.0, 0.5, 0.1)), Vector3(40.0, 2.6, -16.0), room)
+	_trunk(Vector3(40.0, 0, -17.0), 0.08, 2.5, Color(0.7, 0.7, 0.8))
+	_block(Vector3(40.0, 3.1, -17.0), Vector3(1.4, 1.0, 0.1), Color(0.95, 0.95, 0.95))
+	hoop_label = _text("HOOPS: 0", Vector3(40.0, 4.0, -16.5), room, 0.008)
+	_block(Vector3(40.0, 0.45, -10.0), Vector3(2.0, 0.9, 0.8), Color(0.4, 0.25, 0.5))
+	_sign("HOOPS: grab a ball with GRIP,\nthrow it through the ring", Vector3(40.0, 2.2, -9.0), 0.0, 0.0035)
+	hoop_balls.clear()
+	for k in 3:
+		var home := room.position + Vector3(39.4 + k * 0.6, 1.02, -10.0)
+		var ball := _ball(0.11, _material(Color(0.95, 0.5, 0.15)), Vector3(39.4 + k * 0.6, 1.02, -10.0), room)
+		hoop_balls.append({"node": ball, "home": home, "vel": Vector3.ZERO, "state": 0, "hand": -1, "age": 0.0})
+
+func _arcade_update(delta: float) -> void:
+	if area != Area.SHORE or mole_table == null:
+		return
+	var here := player.global_position
+	if here.distance_to(mole_table.global_position) > 30.0:
+		return
+	if mole_time > 0.0:
+		mole_time -= delta
+		mole_next -= delta
+		if mole_next <= 0.0:
+			var k := randi() % 6
+			if mole_up[k] <= 0.0:
+				mole_up[k] = 0.9
+			mole_next = randf_range(0.3, 0.7)
+		mole_label.text = "WHACK-A-MOLE\nSCORE %d   TIME %d" % [mole_score, ceili(maxf(mole_time, 0.0))]
+		if mole_time <= 0.0:
+			var prize := 2 + mole_score
+			coins += prize
+			_say("Whack-a-mole: %d hits, +%d coins!" % [mole_score, prize])
+			mole_label.text = "WHACK-A-MOLE\nLAST SCORE %d\npress START" % mole_score
+			_apply_settings()
+	for k in 6:
+		var node: Node3D = mole_nodes[k]
+		var up: bool = mole_up[k] > 0.0
+		if up:
+			mole_up[k] -= delta
+		node.position.y = lerpf(node.position.y, 1.0 if up else 0.62, 0.3)
+		if up and mole_time > 0.0:
+			for i in 2:
+				if hands[i].visible and hands[i].global_position.distance_to(node.global_position) < 0.17:
+					mole_up[k] = 0.0
+					mole_score += 1
+					_buzz(i, 0.8, 0.08)
+					_play("click", node.global_position)
+					break
+	for b in hoop_balls:
+		var node: Node3D = b.node
+		if b.state == 1:
+			var h: int = b.hand
+			if hands[h].visible and grips[h] > 0.5:
+				var now := hands[h].global_position
+				b.vel = b.vel.lerp((now - node.global_position) / maxf(delta, 0.001), 0.5)
+				node.global_position = now
+			else:
+				b.state = 2
+				b.age = 0.0
+		elif b.state == 2:
+			var before := node.global_position
+			b.vel.y -= 9.8 * delta
+			var after: Vector3 = before + b.vel * delta
+			if after.y < 0.12:
+				after.y = 0.12
+				b.vel.y = -b.vel.y * 0.55
+				b.vel.x *= 0.8
+				b.vel.z *= 0.8
+			node.global_position = after
+			var flat := Vector2(after.x - hoop_ring.x, after.z - hoop_ring.z).length()
+			if before.y > hoop_ring.y and after.y <= hoop_ring.y and flat < 0.22:
+				hoop_score += 1
+				coins += 2
+				hoop_label.text = "HOOPS: %d" % hoop_score
+				_say("Basket! +2 coins")
+				_play("click", node.global_position)
+				_buzz(0, 0.6, 0.1)
+				_buzz(1, 0.6, 0.1)
+				_apply_settings()
+			b.age += delta
+			if b.age > 6.0:
+				node.global_position = b.home
+				b.state = 0
+				b.vel = Vector3.ZERO
+		else:
+			for i in 2:
+				if hands[i].visible and grips[i] > 0.6 and hands[i].global_position.distance_to(node.global_position) < 0.2:
+					b.state = 1
+					b.hand = i
+					break
+
+# a slide carries you along it
+func _chute(delta: float) -> void:
+	if area != Area.SHORE:
+		return
+	var p := player.global_position
+	for s in slide_segs:
+		var a: Vector3 = s[0]
+		var along: Vector3 = s[1] - a
+		var span := along.length()
+		var d := along / span
+		var reach := (p - a).dot(d)
+		if reach < -0.5 or reach > span + 0.5:
+			continue
+		var gap := p - (a + d * clampf(reach, 0.0, span))
+		var side := d.cross(Vector3.UP).normalized()
+		if absf(gap.dot(side)) < 1.4 and gap.y > -0.3 and gap.y < 1.1:
+			player.velocity = player.velocity.lerp(d * 9.0, minf(1.0, 5.0 * delta))
+			return
+
 func _build_tutorial() -> void:
 	var room := Node3D.new()
 	room.position = SKY
@@ -2065,8 +2096,8 @@ func _build_stump() -> void:
 	build_root.add_child(travel)
 	_panel(travel, Vector3(0, 0.75, -0.1), Vector3(1.2, 0.7, 0.06), Color(0.15, 0.3, 0.45))
 	_text("TRAVEL", Vector3(0, 1.15, -0.05), travel, 0.004)
-	_button(travel, Vector3(0, 0.78, 0), "BEACH", Color(0.9, 0.7, 0.2), "goto", "beach", 0.6)
-	_button(travel, Vector3(0, 0.6, 0), "CITY", Color(0.3, 0.3, 0.55), "goto", "city", 0.6)
+	_button(travel, Vector3(0, 0.78, 0), "WATER PARK", Color(0.9, 0.7, 0.2), "goto", "beach", 0.6)
+	_button(travel, Vector3(0, 0.6, 0), "MALL", Color(0.3, 0.3, 0.55), "goto", "city", 0.6)
 	_text("CITY", Vector3(0, HIGH + 2.4, -(STUMP - 0.05)), build_root, 0.006)
 	_text("FOREST", Vector3(0, HIGH + 2.4, STUMP - 0.05), build_root, 0.006).rotation.y = PI
 
@@ -2676,6 +2707,7 @@ func _move_player(delta: float) -> void:
 		if player.is_on_floor():
 			player.velocity.x = move_toward(player.velocity.x, 0, 6 * delta)
 			player.velocity.z = move_toward(player.velocity.z, 0, 6 * delta)
+		_chute(delta)
 		player.move_and_slide()
 	# anything that gets outside the map is put back where it last was
 	if _in_bounds(camera.global_position):
@@ -2692,14 +2724,17 @@ func _in_pool(p: Vector3) -> bool:
 # the height of the water under a point, or far below when there is none
 func _water_level(p: Vector3) -> float:
 	if p.z > 200.0 and p.y < 40.0:
-		return WATER_Y
+		for r in PARK_POOLS:
+			if p.x > r[0] and p.x < r[1] and p.z > BEACH.z + r[2] and p.z < BEACH.z + r[3]:
+				return WATER_Y
+		return -1000.0
 	if _in_pool(p):
 		return POOL_Y
 	return -1000.0
 
 func _in_bounds(p: Vector3) -> bool:
 	if p.z > 200.0 and p.y < 40.0:
-		return absf(p.x) < 44.0 and p.z > BEACH.z - 29.0 and p.z < BEACH.z + 79.0 and p.y > -6.0 and p.y < 24.0
+		return absf(p.x) < 58.0 and p.z > BEACH.z - 42.0 and p.z < BEACH.z + 74.0 and p.y > -6.0 and p.y < 26.0
 	if p.y > 85.0:
 		return absf(p.x) < 2.6 and absf(p.z) < 2.6 and p.y < MENU_AT.y + 6.0
 	if p.y > 55.0:
@@ -2707,7 +2742,7 @@ func _in_bounds(p: Vector3) -> bool:
 	if p.y > 25.0:
 		return absf(p.x) < 6.1 and absf(p.z) < 11.1 and p.y > SKY.y - 1.0 and p.y < SKY.y + 8.1
 	if p.x < -ARENA + 0.6 and p.y > HIGH - 1.0:
-		return p.x > -ARENA - CITY_LONG + 0.4 and absf(p.z) < CITY_HALF - 0.4 and p.y < HIGH + 12.1
+		return p.x > -ARENA - CITY_LONG + 0.4 and absf(p.z) < CITY_HALF - 0.4 and p.y < HIGH + 16.1
 	return absf(p.x) < ARENA - 0.4 and absf(p.z) < ARENA - 0.4 and p.y > (POOL_FLOOR - 1.0 if _in_pool(p) else -1.0) and p.y < CEILING + 0.1
 
 func _area() -> Area:
@@ -2912,7 +2947,7 @@ func _place_bot(i: int) -> void:
 	if area == Area.CITY:
 		bots[i].position = Vector3(-ARENA - 6.0 - (i % 3) * 5.0, HIGH, ((i / 3) % 3 - 1) * 5.0 + 1.5)
 	elif area == Area.SHORE:
-		bots[i].position = BEACH + Vector3(((i % 7) - 3) * 4.0, 0, -18.0 + (i / 7) % 5 * 3.0)
+		bots[i].position = BEACH + Vector3(14.0 + ((i % 7) - 3) * 3.0, 0, 2.0 + (i / 7) % 5 * 3.0)
 	bots[i].visible = area == Area.FOREST or area == Area.CITY or area == Area.SHORE
 	brains[i] = {"fall": 0.0, "ground": true, "climb": false, "stuck": 0.0, "side": 1.0 if i % 2 == 0 else -1.0,
 		"turn": 0.0, "step": float(i), "speed": randf_range(0.92, 1.08), "think": 0.0, "away": Vector3.ZERO}
@@ -3099,8 +3134,8 @@ func _step_bot(bot: Node3D, brain: Dictionary, dir: Vector3, speed: float, goal:
 		pos.x = clampf(pos.x, -ARENA - CITY_LONG + 1.0, -ARENA - 1.0)
 		pos.z = clampf(pos.z, -CITY_HALF + 1.0, CITY_HALF - 1.0)
 	elif area == Area.SHORE:
-		pos.x = clampf(pos.x, -40.0, 40.0)
-		pos.z = clampf(pos.z, BEACH.z - 27.0, BEACH.z + 11.0)
+		pos.x = clampf(pos.x, -52.0, 52.0)
+		pos.z = clampf(pos.z, BEACH.z - 25.0, BEACH.z + 18.0)
 	else:
 		pos.x = clampf(pos.x, -ARENA + 1.2, ARENA - 1.2)
 		pos.z = clampf(pos.z, -ARENA + 1.2, ARENA - 1.2)
@@ -3165,12 +3200,17 @@ func _survivors() -> int:
 
 func _score_tag() -> void:
 	tags_total += 1
+	coins += 3
 	_apply_settings()
 
 func _end_round(words: String) -> void:
 	rounds_played += 1
 	if (words == "SURVIVORS WIN!" and not player_it) or (words == "EVERYONE IS INFECTED!" and player_it):
 		rounds_won += 1
+		coins += 20
+	else:
+		coins += 5
+	_apply_settings()
 	result = words
 	result_time = 6.0
 
@@ -3180,7 +3220,7 @@ func _check_tags(delta: float) -> void:
 		_online_tags(delta)
 		return
 	if area != Area.FOREST:
-		hud.text = "CITY: casual only" if area == Area.CITY else ""
+		hud.text = "MALL: casual only" if area == Area.CITY else ""
 		return
 	if not in_round:
 		hud.text = ""
@@ -3751,7 +3791,7 @@ func _build_mod_menu() -> void:
 	var pages := [
 		[["FLY", "fly"], ["SPEED", "speed"], ["LOW GRAVITY", "gravity"], ["LONG ARMS", "arms"], ["JUMP BOOST", "jump"], ["SWIM FAST", "swimfast"]],
 		[["KICK GUN", "kick"], ["BAN GUN", "ban"], ["NO GUN", "nogun"], ["TAG ME", "tagme"], ["UNTAG ME", "untag"], ["ALL CATS", "cats"]],
-		[["GO FOREST", "forest"], ["GO CITY", "city"], ["GO BEACH", "beach"], ["DEV ROOM", "room"], ["GO GAZEBO", "gazebo"], ["GO POOL", "pool"]],
+		[["GO FOREST", "forest"], ["GO MALL", "city"], ["GO PARK", "beach"], ["DEV ROOM", "room"], ["GO GAZEBO", "gazebo"], ["GO POOL", "pool"]],
 		[["RAINBOW", "rainbow"], ["BOTS +5", "bots"], ["CLEAR BOTS", "nobots"], ["FREEZE BOTS", "freeze"]]]
 	for t in tabs.size():
 		_button(mod_menu, Vector3(-0.54 + t * 0.36, 0.62, 0), tabs[t], Color(0.35, 0.2, 0.55), "modtab", t, 0.33)
@@ -3819,11 +3859,7 @@ func _load_tv(id: String) -> void:
 	names.request("https://www.youtube.com/oembed?format=json&url=" + ("https://www.youtube.com/watch?v=" + id).uri_encode())
 
 func _enter_dev() -> void:
-	developer = true
-	if not "ADMIN" in owned:
-		owned.append("ADMIN")
-	_say("Mod menu: press Y, or type MODS")
-	_apply_settings()
+	_say("Dev room. Mod menu: press Y.")
 	_teleport(DEV_AT + Vector3(0, 0.75, 0))
 
 func _toggle_mods() -> void:
@@ -4172,6 +4208,8 @@ func _check_mods() -> void:
 		_update_foods(get_physics_process_delta_time())
 	_board(get_physics_process_delta_time())
 	_check_stand_sliders()
+	_check_tags()
+	_arcade_update(get_physics_process_delta_time())
 	_voice(get_physics_process_delta_time())
 	if mod_menu.visible and hands[0].visible:
 		var above := hands[0].global_position + Vector3(0, 0.42, 0)

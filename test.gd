@@ -160,7 +160,6 @@ func run() -> void:
 	expect(game._code() == "149", "typing 149 sets the colour code")
 	game.worn = []
 	game.owned = []
-	game.trying = []
 	game._press("wear", "CROWN")
 	expect(game.worn.is_empty(), "cannot wear what you have not claimed")
 	for item in ["TOP HAT", "CROWN", "GLASSES"]:
@@ -177,10 +176,12 @@ func run() -> void:
 
 	game.worn = []
 	game.owned = []
-	game._press("try", "PARTY HAT")
-	expect(game.owned.is_empty() and game.fitting.get_node("Gear").get_child_count() == 1, "trying on shows on the mirror cat")
-	game._press("claim", null)
-	expect(game.owned == ["PARTY HAT"] and game.worn == ["PARTY HAT"], "CLAIM gives you the item")
+	game.coins = 100
+	game._buy("PARTY HAT")
+	expect(game.owned == ["PARTY HAT"] and game.worn == ["PARTY HAT"] and game.coins == 85, "buying costs coins and wears the item")
+	game.coins = 0
+	game._buy("CROWN")
+	expect(not "CROWN" in game.owned, "no coins, no crown")
 
 	for outside in [Vector3(60, 3, 0), Vector3(0, 30, 0), Vector3(-36.0, game.HIGH + 1.0, 25)]:
 		game._teleport(game.STUMP_AT + Vector3(0, game.HIGH + 0.75, 0))
@@ -206,11 +207,13 @@ func run() -> void:
 	game._press("wear", "WIZARD HAT")
 	expect(game.worn.has("EYE PATCH") and not game.worn.has("SUNGLASSES") and game.worn.has("WIZARD HAT"), "one hat and one pair of eyewear at a time")
 	game.hands[0].visible = true
-	game.hands[0].global_position = game.stand_node.to_global(Vector3(0.55, game.stand_sliders[1].y, 0.0))
+	game.hands[0].global_position = game.stand_board.to_global(Vector3(0.4, game.stand_sliders[1].y, 0.0))
 	game.rgb[1] = 0
 	game._check_stand_sliders()
 	expect(game.rgb[1] == 9, "paw on the stand's colour bar changes the colour")
-	expect(game.basket.text.contains("BASKET"), "the store shows your basket")
+	game._press("stab", 1)
+	expect(game.stand_cells[0].item == "GLASSES" and game.stand_cells[0].button.action == "wear", "the stand's FACE tab shows glasses")
+	expect(not game.stand_dev.node.visible, "the developer icon is hidden from everyone else")
 
 	# push yourself from the stump through the back door into the city
 	game.player.position = game.STUMP_AT + Vector3(0, game.HIGH + 0.75, 0)
@@ -224,6 +227,21 @@ func run() -> void:
 	await ticks(5)
 	expect(game.area == game.Area.CITY and game._mode_now() == "CASUAL" and not game.in_round, "city is always casual")
 	expect(game.bots[0].position.x < -game.ARENA and game.bots[0].visible, "bots follow you to the city")
+	game._teleport(Vector3(game._u(13.0), game.HIGH + 0.75, -12.0))
+	await ticks(5)
+	game.owned = []
+	game.worn = []
+	game.coins = 100
+	var tag: Dictionary = game.pull_tags[0]
+	var tag_parent := (tag.node as Node3D).get_parent() as Node3D
+	game.hands[1].visible = true
+	game.grips[1] = 1.0
+	game.hands[1].global_position = (tag.node as Node3D).global_position
+	game._check_tags()
+	game.hands[1].global_position = tag_parent.to_global(tag.rest + Vector3(0, -0.4, 0))
+	game._check_tags()
+	expect(game.owned == [tag.item] and game.coins == 100 - int(game.PRICES[tag.item]), "pulling a tag buys the item")
+	game.grips[1] = 0.0
 	game._teleport(Vector3(10, 1, 10))
 	await ticks(5)
 	expect(game.bots[0].position.x > -game.ARENA and game.in_round, "bots follow you back and the round starts")
@@ -232,7 +250,7 @@ func run() -> void:
 	game._press("goto", "beach")
 	await ticks(60)
 	expect(game.area == game.Area.SHORE and game._mode_now() == "CASUAL", "the beach is its own casual map")
-	game.player.position = game.BEACH + Vector3(0, -2.0, 38)
+	game.player.position = game.BEACH + Vector3(0, -1.5, 50)
 	game.player.velocity = Vector3.ZERO
 	await ticks(20)
 	expect(game.swimming and game._in_bounds(game.camera.global_position), "deep water means swimming (%s)" % game.player.position)
@@ -246,7 +264,7 @@ func run() -> void:
 	expect(game.player.velocity.y > -0.2 or game.player.position.y > depth, "paddling down lifts you (%.2f -> %.2f)" % [depth, game.player.position.y])
 	game.test_hands = []
 	# pulling the paws back up (pads facing away) must not push you
-	game.player.position = game.BEACH + Vector3(0, -2.0, 38)
+	game.player.position = game.BEACH + Vector3(0, -1.5, 50)
 	game.player.velocity = Vector3.ZERO
 	await ticks(10)
 	var before_up: float = game.player.position.y
@@ -308,9 +326,15 @@ func run() -> void:
 	expect(not "\n".join(PackedStringArray(game.cmd_log)).contains("DEVELOPER"), "HELP hides the developer command")
 	run_command.call("CREDITS")
 	run_command.call("EXIT")
-	run_command.call("DEVELOPER WRONG")
-	expect(game.player.position.y < 20.0, "wrong developer phrase is refused")
 	run_command.call("DEVELOPER I AM A MINER")
+	game.developer = false
+	game._press("devroom", null)
+	await ticks(5)
+	expect(game.player.position.y < 20.0, "only whitelisted developers reach the dev room")
+	game.developer = true
+	game._apply_settings()
+	expect(game.stand_dev.node.visible, "whitelisted developers get the DEV icon")
+	game._press("devroom", null)
 	await ticks(60)
 	expect(game.player.position.y > 70.0 and game.player.position.y < 71.5, "developer phrase goes to the dev room")
 	expect("ADMIN" in game.owned, "developers own the ADMIN cosmetic")

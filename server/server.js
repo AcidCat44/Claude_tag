@@ -47,6 +47,10 @@ function drop(c, reason) {
   c.socket.end();
 }
 
+const DEVELOPERS = new Set(
+  (process.env.DEV_CODES || '').split(',').concat(
+    (() => { try { return require('fs').readFileSync(__dirname + '/../developers.txt', 'utf8').split('\n').filter(l => l.trim() && !l.startsWith('#')).map(l => l.trim().split(' ')[0]); } catch { return []; } })()
+  ).map(x => x.trim().toUpperCase()).filter(Boolean));
 const reports = new Map();  // player code -> codes that reported them
 const board = new Map();   // player code -> best tag count; resets when the server restarts
 
@@ -69,6 +73,7 @@ function handle(c, m) {
     rooms.get(name).add(c);
     c.room = name;
     send(c.socket, { t: 'welcome', id: c.id, room: name, host: hostOf(name), peers: others(c).map(look) });
+    if (DEVELOPERS.has(code.toUpperCase())) { c.mod = true; send(c.socket, { t: 'mod', ok: true }); }
     for (const o of others(c)) send(o.socket, { t: 'join', peer: look(c) });
   } else if (!c.room) {
     return;
