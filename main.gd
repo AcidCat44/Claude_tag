@@ -1755,7 +1755,7 @@ func _deck(x0: float, x1: float, z0: float, z1: float, holes: Array, c: Color) -
 			from = g[1]
 
 # a giant slide through a list of points: a chute with side walls, and a push zone for the player
-func _slide(points: Array, c: Color) -> void:
+func _water_slide(points: Array, c: Color) -> void:
 	for k in points.size() - 1:
 		var a: Vector3 = points[k]
 		var b: Vector3 = points[k + 1]
@@ -1825,9 +1825,9 @@ func _build_beach() -> void:
 	_block(Vector3(3.5, 15.6, -28.1), Vector3(5.0, 1.2, 0.2), Color(0.5, 0.8, 1.0))
 	_slab(Vector3(-3.0, 0.0, 20.0), Vector3(-3.0, 15.0, -28.0), 3.4, 0.5, Color(0.55, 0.6, 0.8))
 	_sign("CLIMB THE RAMP TO THE SLIDES", Vector3(-3.0, 2.2, 18.0), 0.0, 0.004)
-	_slide([Vector3(-6.0, 15.0, -34.0), Vector3(-22.0, 10.5, -24.0), Vector3(-36.0, 6.0, -8.0), Vector3(-41.0, 2.5, 10.0), Vector3(-41.0, 0.9, 27.0)], Color(0.9, 0.25, 0.25))
-	_slide([Vector3(6.0, 15.0, -34.0), Vector3(22.0, 10.5, -24.0), Vector3(36.0, 6.0, -8.0), Vector3(41.0, 2.5, 10.0), Vector3(41.0, 0.9, 27.0)], Color(0.25, 0.45, 0.95))
-	_slide([Vector3(2.5, 15.0, -28.0), Vector3(2.5, 11.0, -14.0), Vector3(2.5, 6.0, 2.0), Vector3(2.5, 2.0, 18.0), Vector3(2.5, 1.0, 34.0)], Color(0.25, 0.8, 0.4))
+	_water_slide([Vector3(-6.0, 15.0, -34.0), Vector3(-22.0, 10.5, -24.0), Vector3(-36.0, 6.0, -8.0), Vector3(-41.0, 2.5, 10.0), Vector3(-41.0, 0.9, 27.0)], Color(0.9, 0.25, 0.25))
+	_water_slide([Vector3(6.0, 15.0, -34.0), Vector3(22.0, 10.5, -24.0), Vector3(36.0, 6.0, -8.0), Vector3(41.0, 2.5, 10.0), Vector3(41.0, 0.9, 27.0)], Color(0.25, 0.45, 0.95))
+	_water_slide([Vector3(2.5, 15.0, -28.0), Vector3(2.5, 11.0, -14.0), Vector3(2.5, 6.0, 2.0), Vector3(2.5, 2.0, 18.0), Vector3(2.5, 1.0, 34.0)], Color(0.25, 0.8, 0.4))
 	_sign("RED SLIDE", Vector3(-8.5, 17.0, -34.0), PI / 2.0, 0.006)
 	_sign("BLUE SLIDE", Vector3(8.5, 17.0, -34.0), -PI / 2.0, 0.006)
 	_sign("GREEN SLIDE", Vector3(2.5, 17.0, -26.0), PI, 0.006)
