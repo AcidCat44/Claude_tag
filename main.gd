@@ -114,6 +114,7 @@ var swim_last: Array = [null, null]
 var tint: MeshInstance3D
 var sky: Environment
 var stand_board: Node3D
+var mall_items: Array = []
 var slide_segs: Array = []
 var mole_table: Node3D
 var mole_nodes: Array = []
@@ -1257,6 +1258,11 @@ func _shop(u0: float, side: float, words: String, c: Color) -> void:
 			_panel(build_root, Vector3(mid - 4.0 + k * 4.0, 0.6 + row * 0.7, side * 21.2), Vector3(2.6, 0.3, 0.1), c.lightened(0.25 * row))
 	_block(Vector3(mid, 4.4, side * 8.0), Vector3(w, 0.8, 0.3), cream, 0.0, "brick")
 	_shop_sign(words, Vector3(mid, 4.3, side * 7.75), PI if side > 0 else 0.0, c, 5.0)
+	var menu: Array = MENUS.get(words, [])
+	for k in menu.size():
+		_stock(menu[k], Vector3(mid - 2.4 + k * 1.6, 1.18, side * 11.0))
+	var note := _text("ALL FREE\ngrab with GRIP, eat at your mouth", Vector3(mid, 1.75, side * 11.0), build_root, 0.0035)
+	note.rotation.y = PI if side > 0 else 0.0
 
 func _build_city() -> void:
 	var west := -ARENA - CITY_LONG
@@ -1295,6 +1301,13 @@ func _build_city() -> void:
 				_shop_sign(names[(k + (2 if side > 0 else 0)) % 4], Vector3(_u(13.0 + k * 14.0), fy + 2.6, side * (CITY_HALF - 0.1)), PI if side > 0 else 0.0, tint, 4.6)
 				_panel(build_root, Vector3(_u(13.0 + k * 14.0), fy + 1.0, side * (CITY_HALF - 0.1)), Vector3(8.0, 2.0, 0.1), tint.darkened(0.5))
 				_sofa(Vector3(_u(13.0 + k * 14.0), fy, side * 17.0), 0.0 if side > 0 else PI, tint.darkened(0.2))
+				var spot := Vector3(_u(13.0 + k * 14.0), fy, side * 19.8)
+				_block(spot + Vector3(0, 0.5, 0), Vector3(3.6, 1.0, 0.9), tint.darkened(0.3))
+				var goods: Array = MENUS.get(names[(k + (2 if side > 0 else 0)) % 4], [])
+				for g in goods.size():
+					_stock(goods[g], spot + Vector3(-1.1 + g * 1.1, 1.12, 0))
+				var tag := _text("FREE", spot + Vector3(0, 1.6, 0), build_root, 0.005)
+				tag.rotation.y = PI if side > 0 else 0.0
 	# ramps and bridges between the floors
 	_rail(5.0, 1.0, [[26.0, 36.0]])
 	_rail(5.0, -1.0, [[32.0, 36.0]])
@@ -1312,7 +1325,7 @@ func _build_city() -> void:
 	var shops := [["CAFE", Color(0.85, 0.5, 0.25)], ["PIZZA", Color(0.9, 0.25, 0.2)], ["BAKERY", Color(0.95, 0.7, 0.3)], ["FOOD COURT", Color(0.3, 0.7, 0.4)]]
 	for k in 4:
 		_shop(6.0 + k * 14.0, 1.0, shops[k][0], shops[k][1])
-	var left := [["ARCADE", Color(0.5, 0.35, 0.9)], ["BANK", Color(0.3, 0.55, 0.85)], ["CINEMA", Color(0.8, 0.25, 0.5)]]
+	var left := [["ARCADE", Color(0.5, 0.35, 0.9)], ["ICE CREAM", Color(0.3, 0.55, 0.85)], ["CINEMA", Color(0.8, 0.25, 0.5)]]
 	for k in 3:
 		_shop(20.0 + k * 14.0, -1.0, left[k][0], left[k][1])
 	_build_store()
@@ -4064,6 +4077,142 @@ func _update_foods(delta: float) -> void:
 		if food_note > 0.0 and hud.text == "":
 			hud.text = food_text
 
+# ---------- free food and goodies in the mall ----------
+
+const EDIBLE := ["APPLE", "PIZZA", "BURGER", "CAKE", "DONUT", "CHEESE", "COFFEE", "FRIES", "SODA", "POPCORN", "ICE CREAM", "BREAD", "CANDY"]
+const MENUS := {
+	"CAFE": ["COFFEE", "DONUT", "CAKE", "COFFEE"], "PIZZA": ["PIZZA", "PIZZA", "PIZZA", "PIZZA"],
+	"BAKERY": ["BREAD", "DONUT", "CAKE", "BREAD"], "FOOD COURT": ["BURGER", "FRIES", "SODA", "APPLE"],
+	"ARCADE": ["BALL", "TEDDY", "CONTROLLER", "BALL"], "ICE CREAM": ["ICE CREAM", "ICE CREAM", "ICE CREAM", "CANDY"],
+	"CINEMA": ["POPCORN", "SODA", "POPCORN", "CANDY"],
+	"SHOES": ["SHOE", "SHOE", "SHOE"], "MUSIC": ["VINYL", "VINYL", "VINYL"], "TOYS": ["TEDDY", "BLOCK", "BALL"],
+	"SPORTS": ["BALL", "BALL", "BALL"], "BOOKS": ["BOOK", "BOOK", "BOOK"], "GAMES": ["CONTROLLER", "CONTROLLER", "CONTROLLER"],
+	"PETS": ["FISH", "TEDDY", "FISH"], "CANDY": ["CANDY", "CANDY", "CANDY"],
+}
+
+func _prop_model(kind: String) -> Node3D:
+	var root := Node3D.new()
+	match kind:
+		"COFFEE":
+			_cone(0.045, 0.035, 0.1, _material(Color(0.95, 0.95, 0.92)), Vector3.ZERO, root)
+			_cone(0.04, 0.04, 0.015, _material(Color(0.25, 0.14, 0.08)), Vector3(0, 0.05, 0), root)
+		"FRIES":
+			_panel(root, Vector3.ZERO, Vector3(0.08, 0.09, 0.04), Color(0.85, 0.15, 0.15))
+			for k in 5:
+				_panel(root, Vector3(-0.03 + k * 0.015, 0.065, 0), Vector3(0.01, 0.07, 0.01), Color(1.0, 0.8, 0.25))
+		"SODA":
+			_cone(0.035, 0.04, 0.13, _material(Color(0.8, 0.1, 0.1)), Vector3.ZERO, root)
+			_cone(0.037, 0.042, 0.04, _material(Color(0.95, 0.95, 0.95)), Vector3.ZERO, root)
+			_panel(root, Vector3(0.01, 0.1, 0), Vector3(0.008, 0.08, 0.008), Color(1.0, 1.0, 1.0))
+		"POPCORN":
+			_cone(0.045, 0.06, 0.1, _material(Color(0.85, 0.15, 0.15)), Vector3.ZERO, root)
+			for k in 7:
+				_ball(0.024, _material(Color(1.0, 0.96, 0.8)), Vector3(sin(k * 2.0) * 0.04, 0.06 + (k % 2) * 0.015, cos(k * 2.0) * 0.04), root)
+		"ICE CREAM":
+			_cone(0.035, 0.0, 0.1, _material(Color(0.9, 0.65, 0.3)), Vector3(0, -0.06, 0), root)
+			_ball(0.05, _material(Color(0.98, 0.7, 0.8)), Vector3(0, 0.02, 0), root)
+		"BREAD":
+			_ball(0.07, _material(Color(0.8, 0.55, 0.25)), Vector3.ZERO, root).scale = Vector3(1.7, 0.8, 0.9)
+		"CANDY":
+			_ball(0.04, _material(Color(0.95, 0.3, 0.55)), Vector3.ZERO, root)
+			for s in [-1.0, 1.0]:
+				_panel(root, Vector3(s * 0.06, 0, 0), Vector3(0.04, 0.05, 0.005), Color(0.95, 0.9, 0.95))
+		"BALL":
+			_ball(0.1, _material(Color(0.95, 0.5, 0.15)), Vector3.ZERO, root)
+			_panel(root, Vector3.ZERO, Vector3(0.2, 0.01, 0.01), Color(0.1, 0.1, 0.1))
+		"TEDDY":
+			_ball(0.08, _material(Color(0.6, 0.4, 0.25)), Vector3.ZERO, root)
+			_ball(0.06, _material(Color(0.6, 0.4, 0.25)), Vector3(0, 0.1, 0), root)
+			for s in [-1.0, 1.0]:
+				_ball(0.022, _material(Color(0.6, 0.4, 0.25)), Vector3(s * 0.05, 0.15, 0), root)
+		"CONTROLLER":
+			_panel(root, Vector3.ZERO, Vector3(0.16, 0.04, 0.09), Color(0.2, 0.2, 0.25))
+			for s in [-1.0, 1.0]:
+				_ball(0.04, _material(Color(0.2, 0.2, 0.25)), Vector3(s * 0.08, -0.02, 0.01), root)
+				_ball(0.012, _material(Color(0.9, 0.3, 0.3) if s < 0 else Color(0.3, 0.8, 0.4)), Vector3(s * 0.05, 0.025, 0), root)
+		"SHOE":
+			_panel(root, Vector3.ZERO, Vector3(0.18, 0.03, 0.07), Color(0.95, 0.95, 0.95))
+			_panel(root, Vector3(-0.04, 0.04, 0), Vector3(0.1, 0.06, 0.07), Color(0.85, 0.2, 0.2))
+		"VINYL":
+			_cone(0.1, 0.1, 0.012, _material(Color(0.05, 0.05, 0.07)), Vector3.ZERO, root)
+			_cone(0.03, 0.03, 0.014, _material(Color(0.85, 0.2, 0.2)), Vector3.ZERO, root)
+		"BOOK":
+			_panel(root, Vector3.ZERO, Vector3(0.14, 0.04, 0.1), Color(0.2, 0.35, 0.8))
+			_panel(root, Vector3(0.005, 0, 0.003), Vector3(0.13, 0.03, 0.1), Color(0.97, 0.95, 0.88))
+		"BLOCK":
+			_panel(root, Vector3.ZERO, Vector3(0.1, 0.1, 0.1), Color(0.95, 0.75, 0.2))
+		"FISH":
+			_ball(0.06, _material(Color(0.95, 0.5, 0.15)), Vector3.ZERO, root).scale = Vector3(1.5, 0.9, 0.5)
+			_cone(0.0, 0.05, 0.05, _material(Color(0.95, 0.5, 0.15)), Vector3(-0.1, 0, 0), root)
+		_:
+			return _food_model(kind)
+	return root
+
+# put a free item down at a spot in the mall
+func _stock(kind: String, at: Vector3) -> void:
+	var node := _prop_model(kind)
+	node.position = at
+	build_root.add_child(node)
+	mall_items.append({"node": node, "name": kind, "home": at, "held": -1, "speed": Vector3.ZERO, "rest": 0.0, "free": false, "last": at, "edible": kind in EDIBLE})
+
+func _update_mall(delta: float) -> void:
+	if area != Area.CITY or mall_items.is_empty():
+		return
+	var space := get_world_3d().direct_space_state
+	var mouth := camera.global_position + camera.global_basis.y * -0.12 + camera.global_basis.z * -0.1
+	for f in mall_items:
+		var node: Node3D = f.node
+		var home: Vector3 = (node.get_parent() as Node3D).to_global(f.home)
+		if f.held < 0 and not f.free and node.global_position.distance_to(player.global_position) > 20.0:
+			continue
+		if f.held >= 0:
+			var hand: Node3D = hands[f.held]
+			if grips[f.held] < 0.4 or not hand.visible:
+				f.speed = ((hand.global_position - f.last) / maxf(delta, 0.001)).limit_length(5.0)
+				f.held = -1
+				f.free = true
+				f.rest = 0.0
+			else:
+				f.last = node.global_position
+				node.global_position = hand.global_position
+				if f.edible and node.global_position.distance_to(mouth) < 0.22:
+					foods_eaten += 1
+					_play("munch", mouth)
+					_buzz(0, 0.6, 0.1)
+					_buzz(1, 0.6, 0.1)
+					food_note = 2.5
+					food_text = "YUM! %s" % f.name
+					hud.text = food_text
+					f.held = -1
+					f.free = false
+					node.global_position = home
+				continue
+		elif f.free:
+			var here := node.global_position
+			f.speed.y -= GRAVITY * delta
+			var to: Vector3 = here + f.speed * delta
+			var hit := _ray(space, here + Vector3.UP * 0.1, to + Vector3.DOWN * 0.06)
+			if hit.is_empty():
+				node.global_position = to
+				f.rest = 0.0
+			else:
+				node.global_position = hit.position + Vector3.UP * 0.06
+				f.speed = Vector3.ZERO
+				f.rest += delta
+			if f.rest > 8.0 or node.global_position.y < HIGH - 3.0:
+				f.free = false
+				node.global_position = home
+		for i in 2:
+			if hands[i].visible and grips[i] > 0.6 and f.held < 0 and not mall_items.any(func(o): return o.held == i) \
+					and hands[i].global_position.distance_to(node.global_position) < 0.22:
+				f.held = i
+				f.free = false
+				_buzz(i, 0.4, 0.05)
+	if food_note > 0.0:
+		food_note -= delta
+		if food_note > 0.0 and hud.text == "":
+			hud.text = food_text
+
 # ---------- the player list, with voice chat mute and report ----------
 
 func _build_roster(at: Vector3) -> void:
@@ -4249,6 +4398,7 @@ func _check_mods() -> void:
 	_board(get_physics_process_delta_time())
 	_check_stand_sliders()
 	_check_pulls()
+	_update_mall(get_physics_process_delta_time())
 	_arcade_update(get_physics_process_delta_time())
 	_voice(get_physics_process_delta_time())
 	if mod_menu.visible and hands[0].visible:

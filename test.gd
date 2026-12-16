@@ -241,6 +241,16 @@ func run() -> void:
 	game.hands[1].global_position = tag_parent.to_global(tag.rest + Vector3(0, -0.4, 0))
 	game._check_pulls()
 	expect(game.owned == [tag.item] and game.coins == 100 - int(game.PRICES[tag.item]), "pulling a tag buys the item")
+	var treat: Dictionary = game.mall_items.filter(func(f): return f.edible)[0]
+	game.hands[1].visible = true
+	game.grips[1] = 1.0
+	game.hands[1].global_position = (treat.node as Node3D).global_position
+	game._update_mall(0.016)
+	expect(treat.held == 1, "a paw grabs free mall food")
+	var eaten_before: int = game.foods_eaten
+	game.hands[1].global_position = game.camera.global_position + game.camera.global_basis.y * -0.12 + game.camera.global_basis.z * -0.1
+	game._update_mall(0.016)
+	expect(game.foods_eaten == eaten_before + 1, "mall food can be eaten")
 	game.grips[1] = 0.0
 	game._teleport(Vector3(10, 1, 10))
 	await ticks(5)
