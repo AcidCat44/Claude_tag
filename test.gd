@@ -138,6 +138,8 @@ func run() -> void:
 		game.mod_menu.visible = true
 		for page in game.mod_pages:
 			page.visible = true
+		if b.value is String and b.value == "ADMIN":
+			b.node.visible = true       # only shown to developers, who we are not pretending to be
 		game.hands[1].global_position = b.node.global_position
 		game.hands[1].visible = true
 		b.down = [false, false]
