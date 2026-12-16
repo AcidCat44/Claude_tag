@@ -127,6 +127,7 @@ func run() -> void:
 	game.owned = game.ITEMS.duplicate()
 	game.owned.append("ADMIN")
 	game._apply_settings()
+	game.developer = false      # keys that need a developer then do nothing while we touch them all
 	var pressed := 0
 	for panel in game.menu_panels.values():
 		panel.visible = true
