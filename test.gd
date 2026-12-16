@@ -241,7 +241,9 @@ func run() -> void:
 	game.hands[1].global_position = tag_parent.to_global(tag.rest + Vector3(0, -0.4, 0))
 	game._check_pulls()
 	expect(game.owned == [tag.item] and game.coins == 100 - int(game.PRICES[tag.item]), "pulling a tag buys the item")
-	var treat: Dictionary = game.mall_items.filter(func(f): return f.edible)[0]
+	var treats: Array = game.mall_items.filter(func(f): return f.edible)
+	treats.sort_custom(func(a, b): return (a.node as Node3D).global_position.distance_to(game.player.global_position) < (b.node as Node3D).global_position.distance_to(game.player.global_position))
+	var treat: Dictionary = treats[0]
 	game.hands[1].visible = true
 	game.grips[1] = 1.0
 	game.hands[1].global_position = (treat.node as Node3D).global_position
