@@ -237,9 +237,9 @@ func run() -> void:
 	game.hands[1].visible = true
 	game.grips[1] = 1.0
 	game.hands[1].global_position = (tag.node as Node3D).global_position
-	game._check_tags()
+	game._check_pulls()
 	game.hands[1].global_position = tag_parent.to_global(tag.rest + Vector3(0, -0.4, 0))
-	game._check_tags()
+	game._check_pulls()
 	expect(game.owned == [tag.item] and game.coins == 100 - int(game.PRICES[tag.item]), "pulling a tag buys the item")
 	game.grips[1] = 0.0
 	game._teleport(Vector3(10, 1, 10))

@@ -1393,7 +1393,7 @@ func _in_store() -> bool:
 	var p := player.global_position
 	return area == Area.CITY and p.x < _u(4.0) and p.x > _u(22.0) and p.z < -5.0 and p.y < HIGH + 3.0
 
-func _check_tags() -> void:
+func _check_pulls() -> void:
 	if pull_tags.is_empty() or not _in_store():
 		return
 	var now := Time.get_ticks_msec() / 1000.0
@@ -4208,7 +4208,7 @@ func _check_mods() -> void:
 		_update_foods(get_physics_process_delta_time())
 	_board(get_physics_process_delta_time())
 	_check_stand_sliders()
-	_check_tags()
+	_check_pulls()
 	_arcade_update(get_physics_process_delta_time())
 	_voice(get_physics_process_delta_time())
 	if mod_menu.visible and hands[0].visible:
