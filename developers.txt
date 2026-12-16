@@ -1,4 +1,1 @@
-# Claude Tag developer whitelist.
-# One PLAYER CODE per line (the 6 letter/number code shown on the stump PC, ROOM page, as "YOUR PLAYER CODE").
-# Anyone on this list gets the dev icon on the cosmetic stand, the mod menu and the ADMIN cosmetic.
-# Everyone else cannot unlock any of it, there are no commands for it.
+73YLAX
