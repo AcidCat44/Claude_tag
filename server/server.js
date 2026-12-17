@@ -170,7 +170,17 @@ async function convert(id) {
   const args = ['-f', 'worst[height>=240]/worst', '--no-playlist', '--max-filesize', '200M',
     '--match-filter', 'duration<=' + MAX_SECONDS, '--no-progress', '-o', path.join(TV_DIR, id + '.src.%(ext)s')];
   if (process.env.YT_COOKIES) { const f = path.join(TV_DIR, 'cookies.txt'); fs.writeFileSync(f, process.env.YT_COOKIES); args.push('--cookies', f); }
-  await run(YTDLP, [...args, 'https://www.youtube.com/watch?v=' + id], 240000);
+  // YouTube often rejects servers, so try several ways of asking until one works
+  const tries = [['--js-runtimes', 'node'],
+    ['--js-runtimes', 'node', '--extractor-args', 'youtube:player_client=tv,mweb'],
+    ['--js-runtimes', 'node', '--extractor-args', 'youtube:player_client=android_vr,web_safari'],
+    []];
+  let first = null;
+  for (const extra of tries) {
+    try { await run(YTDLP, [...args, ...extra, 'https://www.youtube.com/watch?v=' + id], 240000); first = null; break; }
+    catch (e) { console.log('yt-dlp try failed: ' + e.message); first = first || e; if (/not installed|too long|does not pass filter/.test(e.message)) break; }
+  }
+  if (first) throw first;
   const src = fs.readdirSync(TV_DIR).find(f => f.startsWith(id + '.src'));
   if (!src) throw new Error('video too long or not allowed');
   await run(FFMPEG, ['-y', '-i', path.join(TV_DIR, src), '-vf', 'scale=480:-2,fps=15', '-c:v', 'libtheora', '-q:v', '4',

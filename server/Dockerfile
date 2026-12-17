@@ -7,4 +7,5 @@ WORKDIR /app
 COPY server/ /app/server/
 COPY developers.txt /app/developers.txt
 WORKDIR /app/server
-CMD ["node", "server.js"]
+# update yt-dlp on every start, because YouTube changes often
+CMD ["sh", "-c", "yt-dlp -U || true; node server.js"]
