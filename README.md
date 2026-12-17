@@ -43,3 +43,7 @@ icon `icon-512.png` / `icon-1024.png`, covers `cover-landscape-2560x1440.png`, `
 
 ## Developers
 Put your 6-character player code (shown on the stump PC, ROOM page) on its own line in `developers.txt`. You then get the mod menu, the ADMIN cosmetic and the DEV icon on the cosmetic stand. For the online server, set the same codes in Render as `DEV_CODES` (comma separated).
+
+## TV clips
+The dev-room TV remote plays local `.ogv` (Theora) clips. YouTube cannot play inside the game. Convert a video with
+`ffmpeg -i in.mp4 -c:v libtheora -q:v 5 -c:a libvorbis tv/clip.ogv`, list it in `tv/index.txt`, or drop it in `Movies/ClaudeTag` on the headset.

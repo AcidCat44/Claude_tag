@@ -75,9 +75,11 @@ const BEACH := Vector3(0, 0, 300)
 const WATER_Y := -0.35
 const CAVE_AT := Vector3(500, 0, 0)
 const MINE_Y := -60.0
-const MINE_N := 9
+const MINE_N := 5
+const CHAMBER := 56.0
+const CAVE_SPAWN := Vector3(0, 0.75, 14.0)
 const MINE_P := 7.0
-const MINE_CELLS := [Vector2i(0, 0), Vector2i(4, 0), Vector2i(8, 0), Vector2i(0, 4), Vector2i(4, 4), Vector2i(8, 4), Vector2i(0, 8), Vector2i(8, 8)]
+const MINE_CELLS := [Vector2i(0, 0), Vector2i(4, 0), Vector2i(0, 4)]
 const PARK_POOLS := [[-30.0, 30.0, 30.0, 62.0], [-48.0, -34.0, 22.0, 38.0], [34.0, 48.0, 22.0, 38.0]]
 const SWIM_PUSH := 5.5
 const POOL_X0 := 16.0
@@ -123,6 +125,15 @@ var swim_last: Array = [null, null]
 var tint: MeshInstance3D
 var sky: Environment
 var stand_board: Node3D
+var tv_clips: Array = []
+var tv_clip := -1
+var tv_player: VideoStreamPlayer
+var tv_view: SubViewport
+var tv_status: Label3D
+var tv_speed_at := 2
+var tv_extra := 0.0
+var tv_cycle := 0.0
+const TV_SPEEDS := [0.25, 0.5, 1.0, 1.5, 2.0, 3.0]
 var portals: Array = []
 var portal_cool := 0.0
 var mine_root: Node3D
@@ -131,9 +142,9 @@ var monster_eyes: Node3D
 var mine_links := {}
 var cave_holes: Array = []
 var lamps_made := 0
-var mon_cell := Vector2i(6, 6)
-var mon_goal := Vector2i(2, 2)
-var mon_next := Vector2i(6, 6)
+var mon_cell := Vector2i(3, 3)
+var mon_goal := Vector2i(1, 1)
+var mon_next := Vector2i(3, 3)
 var mon_chase := false
 var mon_wait := 0.0
 var mon_stun := 0.0
@@ -543,7 +554,7 @@ func _press(action: String, value: Variant) -> void:
 			mole_next = 0.5
 		"caves":
 			_say("You climb down the hole into the caves...")
-			_teleport(CAVE_AT + Vector3(0, 0.75, 22.0))
+			_teleport(CAVE_AT + CAVE_SPAWN)
 		"gostump":
 			_teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
 		"mine":
@@ -554,7 +565,7 @@ func _press(action: String, value: Variant) -> void:
 			var hole: Vector3 = cave_holes[int(value)]
 			_teleport(CAVE_AT + hole - hole.normalized() * 3.2 + Vector3(0, 0.75, 0))
 		"cave_exit":
-			_teleport(CAVE_AT + Vector3(0, 0.75, 22.0))
+			_teleport(CAVE_AT + CAVE_SPAWN)
 		"need":
 			_say("Buy the %s at the Nice Kitten Store in the mall: pull its tag (%d coins)." % [value, PRICES.get(value, 0)])
 		"wear":
@@ -639,10 +650,32 @@ func _press(action: String, value: Variant) -> void:
 				OS.shell_open("https://www.youtube.com/watch?v=" + tv_id)
 		"tvpaste":
 			_tv_paste(true)
+		"tvplay":
+			_tv_play()
+		"tvpause":
+			if tv_player.stream != null:
+				tv_player.paused = true
+				_tv_status()
+		"tvfast":
+			tv_speed_at = mini(tv_speed_at + 1, TV_SPEEDS.size() - 1)
+			_tv_status()
+		"tvslow":
+			tv_speed_at = maxi(tv_speed_at - 1, 0)
+			_tv_status()
+		"tvnext":
+			if not tv_clips.is_empty():
+				_tv_load(tv_clip + 1)
+		"tvprev":
+			if not tv_clips.is_empty():
+				_tv_load(tv_clip - 1)
 		"tvclear":
+			tv_player.stop()
+			tv_player.stream = null
+			tv_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 			tv_id = ""
 			tv_screen.material_override = _flat(Color(0.03, 0.03, 0.08))
 			tv_label.text = "TV\n\nCOPY A YOUTUBE LINK\nit loads here by itself\n(or press PASTE)"
+			_tv_status()
 		"dev_exit":
 			_teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
 		"dev_fly":
@@ -685,7 +718,7 @@ func _press(action: String, value: Variant) -> void:
 			match value:
 				"beach": _teleport(BEACH + Vector3(14, 0.75, 12))
 				"city": _teleport(Vector3(-ARENA - 6.0, HIGH + 0.75, 0))
-				"caves": _teleport(CAVE_AT + Vector3(0, 0.75, 22.0))
+				"caves": _teleport(CAVE_AT + CAVE_SPAWN)
 				_: _teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
 	_apply_settings()
 
@@ -1713,6 +1746,7 @@ func _build_dev_room() -> void:
 	_button(room, Vector3(-0.6, 0.72, -5.65), "OPEN IN\nBROWSER", Color(0.7, 0.15, 0.15), "tvopen", null, 0.55)
 	_button(room, Vector3(0.1, 0.72, -5.65), "CLEAR", Color(0.3, 0.3, 0.4), "tvclear", null, 0.4)
 	_button(room, Vector3(0.75, 0.72, -5.65), "PASTE\nLINK", Color(0.15, 0.5, 0.25), "tvpaste", null, 0.5)
+	_build_tv_remote(room)
 	# seating
 	_sofa(Vector3(0, 0, 2.7), 0.0, Color(0.2, 0.35, 0.5))
 	_sofa(Vector3(-4.6, 0, -0.4), -PI / 2.0, Color(0.5, 0.25, 0.3))
@@ -2853,8 +2887,10 @@ func _in_pool(p: Vector3) -> bool:
 func _water_level(p: Vector3) -> float:
 	if p.x > 300.0:
 		var q := p - Vector3(CAVE_AT.x, MINE_Y, 0)
-		if p.y < -30.0 and q.x > -14.0 and q.x < 14.0 and q.z > 36.0 and q.z < 58.0:
+		if p.y < -30.0 and q.x > -9.0 and q.x < 9.0 and q.z > 21.5 and q.z < 38.0:
 			return MINE_Y + WATER_Y
+		if p.y > -30.0 and p.x - CAVE_AT.x > CHAMBER - 10.0 and p.x - CAVE_AT.x < CHAMBER + 10.0 and absf(p.z) < 8.0:
+			return WATER_Y
 		return -1000.0
 	if p.z > 200.0 and p.y < 40.0:
 		for r in PARK_POOLS:
@@ -2868,8 +2904,8 @@ func _water_level(p: Vector3) -> float:
 func _in_bounds(p: Vector3) -> bool:
 	if p.x > 300.0:
 		if p.y > -30.0:
-			return absf(p.x - CAVE_AT.x) < 32.5 and absf(p.z) < 32.5 and p.y > -1.0 and p.y < 13.8
-		return absf(p.x - CAVE_AT.x) < 31.0 and p.z > -31.0 and p.z < 62.0 and p.y > MINE_Y - 5.0 and p.y < MINE_Y + 6.0
+			return absf(p.x - CAVE_AT.x) < 76.0 and absf(p.z) < 76.0 and p.y > -4.0 and p.y < 15.8
+		return absf(p.x - CAVE_AT.x) < 24.0 and p.z > -19.0 and p.z < 42.0 and p.y > MINE_Y - 5.0 and p.y < MINE_Y + 6.0
 	if p.z > 200.0 and p.y < 40.0:
 		return absf(p.x) < 58.0 and p.z > BEACH.z - 42.0 and p.z < BEACH.z + 74.0 and p.y > -6.0 and p.y < 26.0
 	if p.y > 85.0:
@@ -4003,6 +4039,112 @@ func _mod_tab(t: int) -> void:
 
 # the 11 character id inside any kind of youtube link
 # whatever YouTube link is on the clipboard goes straight onto the TV
+# ---- the TV plays real video clips (Theora .ogv): see the remote on the wall ----
+
+func _build_tv_remote(room: Node3D) -> void:
+	_tv_scan()
+	tv_view = SubViewport.new()
+	tv_view.size = Vector2i(640, 360)
+	tv_view.disable_3d = true
+	tv_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	room.add_child(tv_view)
+	tv_player = VideoStreamPlayer.new()
+	tv_player.size = Vector2(640, 360)
+	tv_player.expand = true
+	tv_player.loop = true
+	tv_view.add_child(tv_player)
+	var board := Node3D.new()
+	board.position = Vector3(3.1, 0, -6.2)
+	room.add_child(board)
+	_panel(board, Vector3(0, 1.5, -0.08), Vector3(1.5, 1.2, 0.06), Color(0.12, 0.12, 0.16))
+	_panel(board, Vector3(0, 0.75, -0.08), Vector3(0.1, 1.5, 0.06), Color(0.2, 0.2, 0.24))
+	_text("TV REMOTE", Vector3(0, 2.03, 0), board, 0.0045)
+	tv_status = _text("", Vector3(0, 1.82, 0), board, 0.0026)
+	_button(board, Vector3(-0.36, 1.58, 0), "PLAY", Color(0.15, 0.5, 0.25), "tvplay", null, 0.6)
+	_button(board, Vector3(0.36, 1.58, 0), "PAUSE", Color(0.7, 0.35, 0.15), "tvpause", null, 0.6)
+	_button(board, Vector3(-0.36, 1.38, 0), "SPEED\nDOWN", Color(0.25, 0.3, 0.55), "tvslow", null, 0.6)
+	_button(board, Vector3(0.36, 1.38, 0), "SPEED\nUP", Color(0.25, 0.3, 0.55), "tvfast", null, 0.6)
+	_button(board, Vector3(-0.36, 1.18, 0), "PREV\nCLIP", Color(0.3, 0.3, 0.4), "tvprev", null, 0.6)
+	_button(board, Vector3(0.36, 1.18, 0), "NEXT\nCLIP", Color(0.3, 0.3, 0.4), "tvnext", null, 0.6)
+	_tv_status()
+
+func _tv_scan() -> void:
+	tv_clips.clear()
+	if FileAccess.file_exists("res://tv/index.txt"):
+		for line in FileAccess.get_file_as_string("res://tv/index.txt").split("\n", false):
+			var entry := line.strip_edges()
+			if entry != "" and not entry.begins_with("#"):
+				tv_clips.append([entry.get_basename().replace("_", " "), "res://tv/" + entry])
+	for dir in ["user://tv", OS.get_system_dir(OS.SYSTEM_DIR_MOVIES).path_join("ClaudeTag")]:
+		if DirAccess.dir_exists_absolute(dir):
+			for file in DirAccess.get_files_at(dir):
+				if file.to_lower().ends_with(".ogv"):
+					tv_clips.append([file.get_basename().replace("_", " "), dir.path_join(file)])
+
+func _tv_load(index: int) -> void:
+	if tv_clips.is_empty():
+		return
+	tv_clip = posmod(index, tv_clips.size())
+	var path: String = tv_clips[tv_clip][1]
+	var stream: VideoStream
+	if path.begins_with("res://"):
+		stream = load(path) as VideoStream
+	else:
+		var file_stream := VideoStreamTheora.new()
+		file_stream.file = path
+		stream = file_stream
+	tv_player.stream = stream
+	tv_player.paused = false
+	tv_player.play()
+	tv_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var screen := StandardMaterial3D.new()
+	screen.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	screen.albedo_texture = tv_view.get_texture()
+	tv_screen.material_override = screen
+	tv_label.text = ""
+	tv_id = ""
+	_tv_status()
+
+func _tv_play() -> void:
+	if tv_clips.is_empty():
+		_say("No TV clips found. See the README: TV clips.")
+		return
+	if tv_player.stream == null:
+		_tv_load(maxi(tv_clip, 0))
+	else:
+		tv_player.paused = false
+		if not tv_player.is_playing():
+			tv_player.play()
+	_tv_status()
+
+func _tv_status() -> void:
+	if tv_status == null:
+		return
+	if tv_clips.is_empty():
+		tv_status.text = "NO CLIPS FOUND"
+	elif tv_player.stream == null:
+		tv_status.text = "%d clips ready\npress PLAY" % tv_clips.size()
+	else:
+		tv_status.text = "%s\n%s  %s" % [tv_clips[tv_clip][0], "PAUSED" if tv_player.paused else "PLAYING", str(TV_SPEEDS[tv_speed_at]) + "x"]
+
+# faster: run the decoder extra times each frame. slower: play in short bursts
+func _tv_tick(delta: float) -> void:
+	if tv_player == null or tv_player.stream == null or tv_player.paused or not tv_player.is_playing():
+		return
+	var rate: float = TV_SPEEDS[tv_speed_at]
+	tv_player.volume_db = -6.0 if rate == 1.0 else -80.0
+	if rate > 1.0:
+		tv_extra += rate - 1.0
+		while tv_extra >= 1.0:
+			tv_extra -= 1.0
+			tv_player.notification(Node.NOTIFICATION_INTERNAL_PROCESS)
+		tv_player.set_process_internal(true)
+	elif rate < 1.0:
+		tv_cycle = fmod(tv_cycle + delta, 0.4)
+		tv_player.set_process_internal(tv_cycle < 0.4 * rate)
+	else:
+		tv_player.set_process_internal(true)
+
 func _tv_paste(force := false) -> void:
 	var clip := DisplayServer.clipboard_get().strip_edges()
 	if clip == "" or (clip == tv_clip and not force):
@@ -4277,52 +4419,138 @@ func _lamp(at: Vector3, c: Color, reach := 9.0) -> void:
 	light.light_energy = 1.6
 	build_root.add_child(light)
 
+func _pillar(pos: Vector3, radius: float, height: float, c: Color) -> void:
+	var shape := CylinderShape3D.new()
+	shape.radius = radius
+	shape.height = height
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius * 0.88
+	mesh.bottom_radius = radius
+	mesh.height = height
+	mesh.radial_segments = 10
+	_solid(shape, mesh, c, pos + Vector3.UP * height / 2.0, 0.0, "rock")
+
+func _mushroom(pos: Vector3, tall: float, c: Color) -> void:
+	_cone(0.1, 0.08, tall, _material(Color(0.9, 0.88, 0.8)), pos + Vector3(0, tall / 2.0, 0), build_root)
+	_ball(tall * 0.45, _glow(c), pos + Vector3(0, tall, 0), build_root).scale = Vector3(1.0, 0.5, 1.0)
+
+# four chambers around a great cavern, joined by tunnels
 func _build_caves() -> void:
 	var room := Node3D.new()
 	room.position = CAVE_AT
 	add_child(room)
 	build_root = room
 	var rock := Color(0.38, 0.33, 0.4)
+	var tones := [rock, rock.lightened(0.12), rock.darkened(0.12)]
 	var random := RandomNumberGenerator.new()
 	random.seed = 77
-	_block(Vector3(0, -0.5, 0), Vector3(66, 1, 66), rock, 0.0, "rock")
+	var pond := [CHAMBER - 10.0, CHAMBER + 10.0, -8.0, 8.0]
+	_deck(-80.0, 80.0, -80.0, 80.0, [pond], rock)
+	_block(Vector3(CHAMBER, -3.1, 0), Vector3(20, 1, 16), Color(0.35, 0.5, 0.6), 0.0, "rock")
+	_slab(Vector3(CHAMBER - 10.0, 0.0, 0), Vector3(CHAMBER - 4.0, -2.6, 0), 10.0, 0.5, Color(0.5, 0.45, 0.55))
+	_water_box(pond)
+	_block(Vector3(0, 16.5, 0), Vector3(162, 1, 162), rock.darkened(0.3), 0.0, "rock")
 	for side in [-1.0, 1.0]:
-		_block(Vector3(side * 33.5, 7, 0), Vector3(2, 14, 68), rock, 0.0, "rock")
-		_block(Vector3(0, 7, side * 33.5), Vector3(68, 14, 2), rock, 0.0, "rock")
-	_block(Vector3(0, 14.5, 0), Vector3(68, 1, 68), rock, 0.0, "rock")
+		_block(Vector3(side * 80.5, 8, 0), Vector3(1, 17, 162), rock, 0.0, "rock")
+		_block(Vector3(0, 8, side * 80.5), Vector3(162, 17, 1), rock, 0.0, "rock")
+	# the great cavern's wall, with a gap for each tunnel
+	for k in 38:
+		var a := k * TAU / 38.0
+		var at := Vector3(cos(a) * 26.0, 0, sin(a) * 26.0)
+		if minf(absf(at.x), absf(at.z)) >= 6.5:
+			_pillar(at, random.randf_range(2.6, 3.6), 16.5, tones[k % 3])
+	var centres := {"N": Vector3(0, 0, -CHAMBER), "S": Vector3(0, 0, CHAMBER), "E": Vector3(CHAMBER, 0, 0), "W": Vector3(-CHAMBER, 0, 0)}
+	for key in centres:
+		var c: Vector3 = centres[key]
+		var axis := c.normalized()
+		var across := Vector3(-axis.z, 0, axis.x)
+		for k in 26:
+			var a := k * TAU / 26.0
+			var off := Vector3(cos(a) * 16.0, 0, sin(a) * 16.0)
+			if not (absf(off.dot(across)) < 6.5 and off.dot(axis) < 0.0):
+				_pillar(c + off, random.randf_range(2.6, 3.6), 16.5, tones[k % 3])
+		for k in 4:
+			for s in [-1.0, 1.0]:
+				_pillar(axis * (29.5 + k * 3.6) + across * s * 6.6, 3.0, 16.5, tones[k % 3])
+	# stalactites
 	var stone := _material(rock.darkened(0.25))
-	cave_holes.clear()
-	for k in 8:
-		var a := k * TAU / 8.0
-		cave_holes.append(Vector3(cos(a) * 16.0, 0, sin(a) * 16.0))
-	for k in 40:
-		var at := Vector3(random.randf_range(-30.0, 30.0), 0, random.randf_range(-30.0, 30.0))
-		var clear := at.length() > 3.0 and absf(at.z - 28.0) > 4.0
-		for hole_at in cave_holes:
-			clear = clear and at.distance_to(hole_at) > 4.0
-		if not clear:
-			continue
-		var height := random.randf_range(1.0, 3.5)
-		_cone(random.randf_range(0.4, 0.9), 0.0, height, stone, at + Vector3(0, height / 2.0, 0), room)
+	for k in 60:
 		var drip := random.randf_range(1.5, 4.5)
-		_cone(0.0, random.randf_range(0.3, 0.8), drip, stone, Vector3(at.x + random.randf_range(-3.0, 3.0), 14.0 - drip / 2.0, at.z + random.randf_range(-3.0, 3.0)), room)
-	for k in 10:
-		var at := Vector3(random.randf_range(-28.0, 28.0), 0, random.randf_range(-28.0, 28.0))
-		if at.length() > 4.0 and at.z < 24.0:
-			_block(at + Vector3(0, 0.6, 0), Vector3(random.randf_range(1.5, 3.0), 1.2, random.randf_range(1.5, 3.0)), rock.lightened(0.1), random.randf_range(0.0, 3.0), "rock")
-	for k in 34:
-		var at := Vector3(random.randf_range(-31.0, 31.0), 0, random.randf_range(-31.0, 31.0))
-		_crystal(at, CRYSTALS[k % 5], random.randf_range(0.8, 1.8))
+		_cone(0.0, random.randf_range(0.3, 0.9), drip, stone, Vector3(random.randf_range(-74.0, 74.0), 16.0 - drip / 2.0, random.randf_range(-74.0, 74.0)), room)
+	# --- the great cavern: a stepped mound to climb, boulders and crystals
+	_pillar(Vector3.ZERO, 9.0, 2.4, rock.lightened(0.15))
+	_pillar(Vector3.ZERO, 6.0, 4.8, rock.lightened(0.2))
+	_pillar(Vector3.ZERO, 3.0, 7.2, rock.lightened(0.25))
+	_crystal(Vector3(0, 7.2, 0), CRYSTALS[0], 2.6)
+	_lamp(Vector3(0, 11.0, 0), CRYSTALS[0], 22.0)
+	for k in 4:
+		var a := k * TAU / 4.0 + 0.8
+		_pillar(Vector3(cos(a) * 11.5, 0, sin(a) * 11.5), 1.6, 1.4, rock.lightened(0.1))
+	for k in 12:
+		var a := random.randf_range(0.0, TAU)
+		var r := random.randf_range(12.0, 21.0)
+		if minf(absf(cos(a) * r), absf(sin(a) * r)) > 5.5:
+			_block(Vector3(cos(a) * r, 0.6, sin(a) * r), Vector3(random.randf_range(1.5, 3.0), 1.2, random.randf_range(1.5, 3.0)), rock.lightened(0.1), random.randf_range(0.0, 3.0), "rock")
+	for k in 20:
+		var a := random.randf_range(0.0, TAU)
+		var r := random.randf_range(8.0, 22.0)
+		_crystal(Vector3(cos(a) * r, 0, sin(a) * r), CRYSTALS[k % 5], random.randf_range(0.9, 1.8))
 		if k % 4 == 0:
-			_lamp(at + Vector3(0, 1.5, 0), CRYSTALS[k % 5], 10.0)
-	for k in 8:
-		var tint: Color = CRYSTALS[k % 5]
-		_portal(cave_holes[k], "MINE %d" % (k + 1), "mine", k, tint, 1.5)
-		_crystal(cave_holes[k] + Vector3(2.0, 0, 0), tint, 1.3)
-		_crystal(cave_holes[k] + Vector3(-2.0, 0, 0), tint, 1.3)
-	_portal(Vector3(0, 0, 28.0), "UP TO THE STUMP", "gostump", null, Color(1.0, 0.9, 0.5), 1.5)
-	_lamp(Vector3(0, 4.0, 24.0), Color(1.0, 0.85, 0.6), 14.0)
-	_sign("THE CAVES\nJump in a glowing hole\nto reach the mines.\nBeware what lurks below.", Vector3(0, 2.6, 26.0), PI, 0.006)
+			_lamp(Vector3(cos(a) * r, 1.8, sin(a) * r), CRYSTALS[k % 5], 12.0)
+	_portal(Vector3(-15.0, 0, 15.0), "UP TO THE STUMP", "gostump", null, Color(1.0, 0.9, 0.5), 1.5)
+	_lamp(Vector3(-15.0, 4.0, 15.0), Color(1.0, 0.85, 0.6), 12.0)
+	_sign("THE GREAT CAVERN", Vector3(0, 12.0, 21.0), PI, 0.012)
+	_sign("NORTH\nCRYSTAL GARDEN", Vector3(0, 3.0, -21.0), 0.0, 0.006)
+	_sign("SOUTH\nMINE SHAFTS", Vector3(0, 3.0, 21.0), PI, 0.006)
+	_sign("EAST\nUNDERGROUND LAKE", Vector3(21.0, 3.0, 0), -PI / 2.0, 0.006)
+	_sign("WEST\nMUSHROOM GROVE", Vector3(-21.0, 3.0, 0), PI / 2.0, 0.006)
+	# --- north: the crystal garden, with a spiral of pillars up to a high ledge
+	var north: Vector3 = centres["N"]
+	for k in 16:
+		var a := random.randf_range(0.0, TAU)
+		var r := random.randf_range(3.0, 13.0)
+		_crystal(north + Vector3(cos(a) * r, 0, sin(a) * r), CRYSTALS[k % 5], random.randf_range(2.0, 3.4))
+	for k in 5:
+		_lamp(north + Vector3(cos(k * 1.26) * 9.0, 4.0, sin(k * 1.26) * 9.0), CRYSTALS[k % 5], 14.0)
+	for k in 6:
+		_pillar(north + Vector3(cos(k * 1.2 + 0.5) * 9.0, 0, sin(k * 1.2 + 0.5) * 9.0), 1.4 if k < 5 else 3.0, 1.5 + k * 1.3, rock.lightened(0.15))
+	_sign("THE CRYSTAL GARDEN", north + Vector3(0, 6.0, 14.5), PI, 0.01)
+	# --- west: giant mushrooms to bounce up, small ones to look at
+	var west: Vector3 = centres["W"]
+	for k in 4:
+		var h := 2.2 + k * 1.4
+		var at := west + Vector3(-9.0 + k * 3.8, 0, -3.0 + (k % 2) * 6.0)
+		_pillar(at, 0.8, h, Color(0.9, 0.88, 0.8))
+		_pillar(at + Vector3(0, h, 0), 2.8, 0.5, CRYSTALS[(k + 1) % 5].darkened(0.2))
+		_ball(1.2, _glow(CRYSTALS[(k + 1) % 5]), at + Vector3(0, h + 0.8, 0), room).scale = Vector3(1.0, 0.3, 1.0)
+	for k in 30:
+		var a := random.randf_range(0.0, TAU)
+		var r := random.randf_range(3.0, 14.0)
+		_mushroom(west + Vector3(cos(a) * r, 0, sin(a) * r), random.randf_range(0.4, 1.2), CRYSTALS[k % 5])
+		if k % 6 == 0:
+			_lamp(west + Vector3(cos(a) * r, 1.6, sin(a) * r), CRYSTALS[k % 5], 10.0)
+	_sign("THE MUSHROOM GROVE", west + Vector3(0, 6.0, 14.5), PI, 0.01)
+	# --- east: the underground lake, with stepping stones
+	var east: Vector3 = centres["E"]
+	for k in 5:
+		_pillar(east + Vector3(-5.0 + k * 3.0, -2.6, -3.0 + (k % 2) * 6.0), 1.2, 2.9, rock.lightened(0.2))
+	for k in 14:
+		var a := random.randf_range(0.0, TAU)
+		var r := random.randf_range(12.0, 15.0)
+		_crystal(east + Vector3(cos(a) * r, 0, sin(a) * r), CRYSTALS[k % 5], random.randf_range(1.2, 2.2))
+	_lamp(east + Vector3(0, 6.0, 0), Color(0.3, 0.8, 1.0), 20.0)
+	_sign("THE UNDERGROUND LAKE", east + Vector3(0, 6.0, 14.5), PI, 0.01)
+	# --- south: three shafts down to the mines
+	var south: Vector3 = centres["S"]
+	cave_holes.clear()
+	for k in 3:
+		var hole: Vector3 = south + [Vector3(-8.0, 0, -3.0), Vector3(0, 0, 6.0), Vector3(8.0, 0, -3.0)][k]
+		cave_holes.append(hole)
+		_portal(hole, "MINE %d" % (k + 1), "mine", k, CRYSTALS[k * 2 % 5], 1.5)
+		_crystal(hole + Vector3(2.4, 0, 0), CRYSTALS[k * 2 % 5], 1.5)
+		_crystal(hole + Vector3(-2.4, 0, 0), CRYSTALS[k * 2 % 5], 1.5)
+		_lamp(hole + Vector3(0, 3.0, 0), CRYSTALS[k * 2 % 5], 10.0)
+	_sign("THE MINE SHAFTS\nbeware what lurks below", south + Vector3(0, 3.5, -10.0), PI, 0.008)
 	build_root = self
 
 func _gen_maze() -> void:
@@ -4360,12 +4588,12 @@ func _gen_maze() -> void:
 			mine_links[n].append(c)
 
 func _cell_centre(c: Vector2i) -> Vector3:
-	return Vector3(-28.0 + c.x * MINE_P, 0, -28.0 + c.y * MINE_P)
+	return Vector3(-14.0 + c.x * MINE_P, 0, -14.0 + c.y * MINE_P)
 
 func _cell_of(p: Vector3) -> Vector2i:
-	if absf(p.x) > 31.4 or absf(p.z) > 31.4:
+	if absf(p.x) > 17.4 or absf(p.z) > 17.4:
 		return Vector2i(-1, -1)
-	return Vector2i(clampi(roundi((p.x + 28.0) / MINE_P), 0, MINE_N - 1), clampi(roundi((p.z + 28.0) / MINE_P), 0, MINE_N - 1))
+	return Vector2i(clampi(roundi((p.x + 14.0) / MINE_P), 0, MINE_N - 1), clampi(roundi((p.z + 14.0) / MINE_P), 0, MINE_N - 1))
 
 func _maze_path(a: Vector2i, b: Vector2i) -> Array:
 	var prev := {a: a}
@@ -4395,23 +4623,23 @@ func _build_mines() -> void:
 	build_root = room
 	_gen_maze()
 	var rock := Color(0.55, 0.36, 0.2)
+	var dirt := Color(0.4, 0.26, 0.15)
 	var random := RandomNumberGenerator.new()
 	random.seed = 5
-	var lake := [-14.0, 14.0, 36.0, 58.0]
-	_deck(-40.0, 40.0, -35.0, 65.0, [lake], rock, "grass")
-	_block(Vector3(0, -3.1, 47.0), Vector3(28, 1, 22), Color(0.45, 0.35, 0.25), 0.0, "grass")
-	_slab(Vector3(0, 0.0, 36.0), Vector3(0, -2.6, 42.0), 14.0, 0.5, Color(0.5, 0.45, 0.55))
+	var lake := [-9.0, 9.0, 21.5, 38.0]
+	_deck(-25.0, 25.0, -20.0, 48.0, [lake], rock, "grass")
+	_block(Vector3(0, -3.1, 29.75), Vector3(18, 1, 16.5), Color(0.45, 0.35, 0.25), 0.0, "grass")
+	_slab(Vector3(0, 0.0, 21.5), Vector3(0, -2.6, 26.0), 10.0, 0.5, Color(0.5, 0.4, 0.3))
 	_water_box(lake)
 	# outer walls and ceilings
 	for side in [-1.0, 1.0]:
-		_block(Vector3(side * 31.5, 3, 0), Vector3(1, 6, 64), rock, 0.0, "grass")
-		_block(Vector3(side * 22.5, 5, 47.0), Vector3(1, 10, 32), rock, 0.0, "grass")
-		_block(Vector3(side * 17.5, 3, 31.5), Vector3(28, 6, 1), rock, 0.0, "grass")
-	_block(Vector3(0, 3, -31.5), Vector3(64, 6, 1), rock, 0.0, "grass")
-	_block(Vector3(0, 5, 63.5), Vector3(46, 10, 1), rock, 0.0, "grass")
-	_block(Vector3(0, 6.5, 0), Vector3(66, 1, 66), Color(0.4, 0.26, 0.15), 0.0, "grass")
-	_block(Vector3(0, 10.5, 47.0), Vector3(46, 1, 32), Color(0.4, 0.26, 0.15), 0.0, "grass")
-	_block(Vector3(0, 6.5, -45.0), Vector3(90, 1, 24), Color(0.4, 0.26, 0.15), 0.0, "grass")
+		_block(Vector3(side * 17.5, 3, 0), Vector3(1, 6, 36), rock, 0.0, "grass")
+		_block(Vector3(side * 14.5, 5, 30.0), Vector3(1, 10, 26), rock, 0.0, "grass")
+		_block(Vector3(side * 10.5, 3, 17.5), Vector3(14, 6, 1), rock, 0.0, "grass")
+	_block(Vector3(0, 3, -17.5), Vector3(36, 6, 1), rock, 0.0, "grass")
+	_block(Vector3(0, 5, 43.0), Vector3(30, 10, 1), rock, 0.0, "grass")
+	_block(Vector3(0, 6.5, 0), Vector3(37, 1, 37), dirt, 0.0, "grass")
+	_block(Vector3(0, 10.5, 30.0), Vector3(30, 1, 26), dirt, 0.0, "grass")
 	# the maze
 	for i in MINE_N:
 		for j in MINE_N:
@@ -4434,14 +4662,13 @@ func _build_mines() -> void:
 					lamps_made += 1
 					_lamp(at + corner + Vector3(0, 2.0, 0), tint, 8.0)
 	# the lake at the back
-	for k in 16:
+	for k in 12:
 		var side := -1.0 if k % 2 == 0 else 1.0
-		var spot := Vector3(side * random.randf_range(16.0, 21.0), 0, random.randf_range(34.0, 62.0))
-		_crystal(spot, CRYSTALS[k % 5], random.randf_range(1.5, 2.6))
-	_lamp(Vector3(0, 6.0, 47.0), Color(0.3, 0.8, 1.0), 20.0)
-	_lamp(Vector3(0, 6.0, 38.0), Color(0.8, 0.4, 1.0), 14.0)
-	_sign("THE LAKE\nthe monster cannot reach you here", Vector3(0, 2.6, 34.0), PI, 0.006)
-	_portal(Vector3(0, 0, 61.0), "EXIT TO THE CAVES", "cave_exit", null, Color(1.0, 1.0, 1.0), 1.4)
+		_crystal(Vector3(side * random.randf_range(10.5, 13.5), 0, random.randf_range(20.0, 41.0)), CRYSTALS[k % 5], random.randf_range(1.5, 2.4))
+	_lamp(Vector3(0, 6.0, 30.0), Color(0.3, 0.8, 1.0), 18.0)
+	_lamp(Vector3(0, 6.0, 21.0), Color(0.8, 0.4, 1.0), 12.0)
+	_sign("THE LAKE\nthe monster cannot reach you here", Vector3(0, 2.6, 19.5), PI, 0.006)
+	_portal(Vector3(0, 0, 40.0), "EXIT TO THE CAVES", "cave_exit", null, Color(1.0, 1.0, 1.0), 1.4)
 	for k in MINE_CELLS.size():
 		var tint: Color = CRYSTALS[k % 5]
 		_portal(_cell_centre(MINE_CELLS[k]), "UP", "cave_hole", k, tint, 1.0)
@@ -4514,7 +4741,7 @@ func _update_monster(delta: float) -> void:
 	if flat.length() > 0.05:
 		monster.position += flat.normalized() * minf((11.0 if mon_chase else 2.2) * delta, flat.length())
 		monster.rotation.y = lerp_angle(monster.rotation.y, atan2(flat.x, flat.z), minf(1.0, 8.0 * delta))
-	monster.position = Vector3(clampf(monster.position.x, -30.5, 30.5), 0, clampf(monster.position.z, -30.5, 30.5))
+	monster.position = Vector3(clampf(monster.position.x, -16.5, 16.5), 0, clampf(monster.position.z, -16.5, 16.5))
 	if mon_chase:
 		mon_beat -= delta
 		if mon_beat <= 0.0:
@@ -4529,11 +4756,11 @@ func _monster_catch() -> void:
 	_say("The monster got you! You wake up in the caves.")
 	_buzz(0, 1.0, 0.4)
 	_buzz(1, 1.0, 0.4)
-	_teleport(CAVE_AT + Vector3(0, 0.75, 22.0))
+	_teleport(CAVE_AT + CAVE_SPAWN)
 	mon_stun = 5.0
 	mon_chase = false
-	mon_cell = Vector2i(6, 6)
-	mon_goal = Vector2i(2, 2)
+	mon_cell = Vector2i(3, 3)
+	mon_goal = Vector2i(1, 1)
 	monster.position = _cell_centre(mon_cell)
 
 # ---------- free food and goodies in the mall ----------
@@ -4870,6 +5097,7 @@ func _check_mods() -> void:
 		for h in hands:
 			_dress_paw(h, worn)
 	if _in_dev_room():
+		_tv_tick(get_physics_process_delta_time())
 		tv_poll -= get_physics_process_delta_time()
 		if tv_poll <= 0.0:
 			tv_poll = 1.0

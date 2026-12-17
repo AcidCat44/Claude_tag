@@ -310,7 +310,7 @@ func run() -> void:
 	game._press("mine", 0)
 	await ticks(30)
 	expect(game.area == game.Area.CAVE and game.camera.global_position.y < -50.0 and game._in_bounds(game.camera.global_position), "a shaft leads down to the mines (%s)" % game.camera.global_position)
-	expect(game.mine_links.size() == 81 and not game._maze_path(Vector2i(0, 0), Vector2i(8, 8)).is_empty() and not game._maze_path(Vector2i(8, 0), Vector2i(0, 8)).is_empty(), "the whole maze is connected")
+	expect(game.mine_links.size() == 25 and not game._maze_path(Vector2i(0, 0), Vector2i(4, 4)).is_empty() and not game._maze_path(Vector2i(4, 0), Vector2i(0, 4)).is_empty(), "the whole maze is connected")
 	game.mon_grace = 0.0
 	game.mon_stun = 0.0
 	var spot: Vector3 = game.mine_root.to_local(game.player.global_position)
@@ -319,18 +319,26 @@ func run() -> void:
 		game.mon_think = 0.0
 		game._update_monster(0.05)
 	expect(game.camera.global_position.y > -30.0 and game.mon_stun > 0.0, "the monster catches you and sends you back up")
-	game._teleport(game.mine_root.to_global(Vector3(-18.0, 0.75, 45.0)))
+	game._teleport(game.mine_root.to_global(Vector3(-12.0, 0.75, 30.0)))
 	await ticks(10)
 	game.mon_stun = 0.0
 	game.mon_grace = 0.0
 	for i in 300:
 		game._update_monster(0.1)
 	var beast: Vector3 = game.monster.position
-	expect(absf(beast.x) < 31.5 and absf(beast.z) < 31.5 and beast.y == 0.0 and not game.mon_chase, "the monster stays in the maze and ignores the lake")
-	game.player.position = game.mine_root.to_global(Vector3(0, -1.5, 47.0))
+	expect(absf(beast.x) < 17.5 and absf(beast.z) < 17.5 and beast.y == 0.0 and not game.mon_chase, "the monster stays in the maze and ignores the lake")
+	game.player.position = game.mine_root.to_global(Vector3(0, -1.5, 30.0))
 	game.player.velocity = Vector3.ZERO
 	await ticks(20)
 	expect(game.swimming, "the mine lake is swimmable")
+	game._press("cave_hole", 0)
+	await ticks(20)
+	expect(game.area == game.Area.CAVE and game.camera.global_position.y > -30.0 and game._in_bounds(game.camera.global_position), "an UP ring returns to the caves")
+	for spot_name in [Vector3(0, 0.75, -56), Vector3(-56, 0.75, 0), Vector3(56, 0.75, 20), Vector3(0, 0.75, 56), Vector3(0, 0.75, 0)]:
+		expect(game._in_bounds(game.CAVE_AT + spot_name), "the cave chamber at %s is in bounds" % spot_name)
+	game._teleport(game.CAVE_AT + Vector3(56, -1.5, 0))
+	await ticks(20)
+	expect(game.swimming, "the underground lake is swimmable")
 	game._press("goto", "forest")
 	await ticks(30)
 	expect(game.area == game.Area.FOREST, "back above ground")
@@ -391,6 +399,28 @@ func run() -> void:
 	expect(game.player.position.y > 70.0 and game.player.position.y < 71.5, "developer phrase goes to the dev room")
 	expect("ADMIN" in game.owned, "developers own the ADMIN cosmetic")
 	expect(game._video_id("https://youtu.be/dQw4w9WgXcQ?t=5") == "dQw4w9WgXcQ" and game._video_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ&x=1") == "dQw4w9WgXcQ" and game._video_id("hello") == "", "TV reads youtube links")
+	# the TV remote and real video clips
+	expect(game.tv_clips.size() >= 2, "the TV finds its clips (%d)" % game.tv_clips.size())
+	game._press("tvplay", null)
+	await ticks(60)
+	expect(game.tv_player.stream != null and game.tv_player.is_playing() and not game.tv_player.paused, "PLAY starts a clip")
+	var tv_before: float = game.tv_player.stream_position
+	for i in 3:
+		game._press("tvfast", null)
+	for i in 60:
+		game._tv_tick(0.016)
+		await ticks(1)
+	print("TV position %.2f -> %.2f at %sx" % [tv_before, game.tv_player.stream_position, game.TV_SPEEDS[game.tv_speed_at]])
+	expect(game.TV_SPEEDS[game.tv_speed_at] == 3.0, "SPEED UP raises the speed")
+	game._press("tvslow", null)
+	expect(game.TV_SPEEDS[game.tv_speed_at] == 2.0, "SPEED DOWN lowers it")
+	game._press("tvpause", null)
+	expect(game.tv_player.paused, "PAUSE pauses")
+	game._press("tvplay", null)
+	expect(not game.tv_player.paused, "PLAY resumes")
+	game._press("tvnext", null)
+	expect(game.tv_clip == 1, "NEXT CLIP changes the clip")
+	game._press("tvclear", null)
 	# the fridge and food
 	game._press("fridge", null)
 	await ticks(2)
