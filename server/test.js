@@ -42,29 +42,32 @@ server.stdout.once('data', async () => {
   assert.equal((await a.next('mod')).ok, true);
   a.send({ t: 'gift', id: joined.peer.id, n: 100 });
   assert.equal((await b.next('gift')).n, 100);
-  // the TV: only moderators load videos; everybody in the room gets the same state
-  b.send({ t: 'tvlink', link: 'https://youtu.be/dQw4w9WgXcQ' });   // b is not a moderator
-  a.send({ t: 'tvlink', link: 'https://youtu.be/dQw4w9WgXcQ' });
-  assert.equal((await b.next('tv')).status, 'loading');
-  let ready;
-  do { ready = await b.next('tv'); } while (ready.status === 'loading');
-  assert.equal(ready.status, 'ready', JSON.stringify(ready));
-  assert.equal(ready.id, 'dQw4w9WgXcQ');
-  const http = await fetch('http://127.0.0.1:' + port + ready.url);
-  assert.equal(http.status, 200);
-  assert((await http.arrayBuffer()).byteLength > 1000);
-  a.send({ t: 'tvctl', a: 'pause' });
-  let paused;
-  do { paused = await b.next('tv'); } while (!paused.paused);
-  a.send({ t: 'tvctl', a: 'speed', v: 2 });
-  let fast;
-  do { fast = await b.next('tv'); } while (fast.speed !== 2);
-  b.send({ t: 'tvctl', a: 'speed', v: 3 });                         // ignored
-  b.send({ t: 'tvsync' });
-  assert.equal((await b.next('tv')).speed, 2);
-  a.send({ t: 'tvlink', link: 'nonsense' });
-  let bad;
-  do { bad = await a.next('tv'); } while (bad.status !== 'error');
+  const probe = require('child_process').spawnSync('ffmpeg', ['-encoders']);
+  if (probe.status === 0 && /libtheora/.test(String(probe.stdout))) {
+    // the TV: only moderators load videos; everybody in the room gets the same state
+    b.send({ t: 'tvlink', link: 'https://youtu.be/dQw4w9WgXcQ' });   // b is not a moderator
+    a.send({ t: 'tvlink', link: 'https://youtu.be/dQw4w9WgXcQ' });
+    assert.equal((await b.next('tv')).status, 'loading');
+    let ready;
+    do { ready = await b.next('tv'); } while (ready.status === 'loading');
+    assert.equal(ready.status, 'ready', JSON.stringify(ready));
+    assert.equal(ready.id, 'dQw4w9WgXcQ');
+    const http = await fetch('http://127.0.0.1:' + port + ready.url);
+    assert.equal(http.status, 200);
+    assert((await http.arrayBuffer()).byteLength > 1000);
+    a.send({ t: 'tvctl', a: 'pause' });
+    let paused;
+    do { paused = await b.next('tv'); } while (!paused.paused);
+    a.send({ t: 'tvctl', a: 'speed', v: 2 });
+    let fast;
+    do { fast = await b.next('tv'); } while (fast.speed !== 2);
+    b.send({ t: 'tvctl', a: 'speed', v: 3 });                         // ignored
+    b.send({ t: 'tvsync' });
+    assert.equal((await b.next('tv')).speed, 2);
+    a.send({ t: 'tvlink', link: 'nonsense' });
+    let bad;
+    do { bad = await a.next('tv'); } while (bad.status !== 'error');
+  } else console.log('skipping the TV test: ffmpeg with libtheora not installed');
   a.send({ t: 'ban', id: joined.peer.id });
   assert.equal((await b.next('bye')).reason, 'You were banned.');
   const again = await client();
