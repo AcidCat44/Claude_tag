@@ -50,6 +50,11 @@ func run() -> void:
 	views["slides"] = [game.BEACH + Vector3(0.0, 8.0, 22.0), game.BEACH + Vector3(0.0, 8.0, -30.0)]
 	views["lagoon"] = [game.BEACH + Vector3(-20.0, 5.0, 26.0), game.BEACH + Vector3(10.0, 0.0, 55.0)]
 	views["arcade"] = [game.BEACH + Vector3(33.0, 2.2, 8.0), game.BEACH + Vector3(42.0, 1.0, -8.0)]
+	game.monster.position = Vector3(-18.0, 0, 40.0)
+	views["cavern"] = [game.CAVE_AT + Vector3(0, 3.0, 22.0), game.CAVE_AT + Vector3(0, 1.5, 0.0)]
+	views["maze"] = [Vector3(game.CAVE_AT.x, game.MINE_Y + 2.0, -26.0), Vector3(game.CAVE_AT.x, game.MINE_Y + 1.5, 0.0)]
+	views["lake"] = [Vector3(game.CAVE_AT.x - 6.0, game.MINE_Y + 2.5, 33.0), Vector3(game.CAVE_AT.x, game.MINE_Y, 52.0)]
+	views["monster"] = [Vector3(game.CAVE_AT.x - 18.0, game.MINE_Y + 2.2, 50.0), Vector3(game.CAVE_AT.x - 18.0, game.MINE_Y + 2.5, 40.0)]
 	views["menu"] = [game.MENU_AT + Vector3(0, 1.0, 0.2), game.MENU_AT + Vector3(0, 0.95, -1.1)]
 	views["colour"] = [game.MENU_AT + Vector3(0, 1.0, 0.2), game.MENU_AT + Vector3(0, 0.95, -1.1)]
 	for title in views:

@@ -301,6 +301,39 @@ func run() -> void:
 	await ticks(60)
 	expect(game.area == game.Area.FOREST, "back to the stump from the beach")
 
+	# the stump hole, the caves, the mines and the monster
+	game._teleport(game.portals[0].node.global_position + Vector3(0, 0.2, 0))
+	game.portal_cool = 0.0
+	await ticks(5)
+	expect(game.area == game.Area.CAVE and game.camera.global_position.y > -30.0 and game._in_bounds(game.camera.global_position), "the hole in the stump drops into the caves")
+	game._press("mine", 0)
+	await ticks(30)
+	expect(game.area == game.Area.CAVE and game.camera.global_position.y < -50.0 and game._in_bounds(game.camera.global_position), "a shaft leads down to the mines (%s)" % game.camera.global_position)
+	expect(game.mine_links.size() == 81 and not game._maze_path(Vector2i(0, 0), Vector2i(8, 8)).is_empty() and not game._maze_path(Vector2i(8, 0), Vector2i(0, 8)).is_empty(), "the whole maze is connected")
+	game.mon_grace = 0.0
+	game.mon_stun = 0.0
+	var spot: Vector3 = game.mine_root.to_local(game.player.global_position)
+	game.monster.position = Vector3(spot.x + 0.5, 0, spot.z)
+	for i in 10:
+		game.mon_think = 0.0
+		game._update_monster(0.05)
+	expect(game.camera.global_position.y > -30.0 and game.mon_stun > 0.0, "the monster catches you and sends you back up")
+	game._teleport(game.mine_root.to_global(Vector3(-18.0, 0.75, 45.0)))
+	await ticks(10)
+	game.mon_stun = 0.0
+	game.mon_grace = 0.0
+	for i in 300:
+		game._update_monster(0.1)
+	var beast: Vector3 = game.monster.position
+	expect(absf(beast.x) < 31.5 and absf(beast.z) < 31.5 and beast.y == 0.0 and not game.mon_chase, "the monster stays in the maze and ignores the lake")
+	game.player.position = game.mine_root.to_global(Vector3(0, -1.5, 47.0))
+	game.player.velocity = Vector3.ZERO
+	await ticks(20)
+	expect(game.swimming, "the mine lake is swimmable")
+	game._press("goto", "forest")
+	await ticks(30)
+	expect(game.area == game.Area.FOREST, "back above ground")
+
 	# a pretend tracked hand
 	var tracker := XRHandTracker.new()
 	tracker.name = &"/user/hand_tracker/left"

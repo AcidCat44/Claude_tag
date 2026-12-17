@@ -16,7 +16,7 @@ const CITY_LONG := 64.0
 const CITY_HALF := 22.0
 const CEILING := 16.0
 const SKY := Vector3(0, 40, 0)     # the tutorial room, above everything
-enum Area { FOREST, CITY, SKY_ROOM, MENU, SHORE }
+enum Area { FOREST, CITY, SKY_ROOM, MENU, SHORE, CAVE }
 const MENU_AT := Vector3(0, 100, 0)
 const LAVENDER := Color(0.68, 0.68, 0.82)
 const STUMP := 4.0          # inner radius of the clubhouse
@@ -73,6 +73,11 @@ const HATS := ["TOP HAT", "PARTY HAT", "CROWN", "WIZARD HAT", "PROPELLER CAP", "
 const EYEWEAR := ["GLASSES", "SUNGLASSES", "EYE PATCH", "SNORKEL"]
 const BEACH := Vector3(0, 0, 300)
 const WATER_Y := -0.35
+const CAVE_AT := Vector3(500, 0, 0)
+const MINE_Y := -60.0
+const MINE_N := 9
+const MINE_P := 7.0
+const MINE_CELLS := [Vector2i(0, 0), Vector2i(4, 0), Vector2i(8, 0), Vector2i(0, 4), Vector2i(4, 4), Vector2i(8, 4), Vector2i(0, 8), Vector2i(8, 8)]
 const PARK_POOLS := [[-30.0, 30.0, 30.0, 62.0], [-48.0, -34.0, 22.0, 38.0], [34.0, 48.0, 22.0, 38.0]]
 const SWIM_PUSH := 5.5
 const POOL_X0 := 16.0
@@ -118,6 +123,23 @@ var swim_last: Array = [null, null]
 var tint: MeshInstance3D
 var sky: Environment
 var stand_board: Node3D
+var portals: Array = []
+var portal_cool := 0.0
+var mine_root: Node3D
+var monster: Node3D
+var monster_eyes: Node3D
+var mine_links := {}
+var cave_holes: Array = []
+var lamps_made := 0
+var mon_cell := Vector2i(6, 6)
+var mon_goal := Vector2i(2, 2)
+var mon_next := Vector2i(6, 6)
+var mon_chase := false
+var mon_wait := 0.0
+var mon_stun := 0.0
+var mon_think := 0.0
+var mon_grace := 0.0
+var mon_beat := 0.0
 var mall_items: Array = []
 var slide_segs: Array = []
 var mole_table: Node3D
@@ -519,6 +541,20 @@ func _press(action: String, value: Variant) -> void:
 			mole_time = 30.0
 			mole_score = 0
 			mole_next = 0.5
+		"caves":
+			_say("You climb down the hole into the caves...")
+			_teleport(CAVE_AT + Vector3(0, 0.75, 22.0))
+		"gostump":
+			_teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
+		"mine":
+			_say("You slide down a shaft into the mines...")
+			_teleport(Vector3(CAVE_AT.x, MINE_Y + 0.75, 0) + _cell_centre(MINE_CELLS[int(value)]) + Vector3(0, 0, 2.4))
+			mon_grace = 6.0
+		"cave_hole":
+			var hole: Vector3 = cave_holes[int(value)]
+			_teleport(CAVE_AT + hole - hole.normalized() * 3.2 + Vector3(0, 0.75, 0))
+		"cave_exit":
+			_teleport(CAVE_AT + Vector3(0, 0.75, 22.0))
 		"need":
 			_say("Buy the %s at the Nice Kitten Store in the mall: pull its tag (%d coins)." % [value, PRICES.get(value, 0)])
 		"wear":
@@ -649,6 +685,7 @@ func _press(action: String, value: Variant) -> void:
 			match value:
 				"beach": _teleport(BEACH + Vector3(14, 0.75, 12))
 				"city": _teleport(Vector3(-ARENA - 6.0, HIGH + 0.75, 0))
+				"caves": _teleport(CAVE_AT + Vector3(0, 0.75, 22.0))
 				_: _teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
 	_apply_settings()
 
@@ -673,7 +710,7 @@ func _command(line: String) -> void:
 			_say("BOT [number] - set how many bots")
 			_say("CREDITS - credits and version")
 			_say("UPDATE - get the latest version")
-			_say("MAP [park/forest/mall] - travel")
+			_say("MAP [park/forest/mall/caves] - travel")
 			_say("VOICE [on/off] - microphone for voice chat")
 			_say("MUTE / UNMUTE / REPORT [name] - for players")
 			_say("TV [youtube link] - show a video on the dev room TV")
@@ -718,12 +755,12 @@ func _command(line: String) -> void:
 		"update":
 			_update()
 		"map":
-			var places := {"park": "beach", "beach": "beach", "forest": "forest", "mall": "city", "city": "city"}
+			var places := {"caves": "caves", "cave": "caves", "mines": "caves", "park": "beach", "beach": "beach", "forest": "forest", "mall": "city", "city": "city"}
 			if words.size() == 2 and places.has(words[1]):
 				_press("goto", places[words[1]])
 				_say("Going to the %s." % words[1])
 			else:
-				_say("Use: MAP PARK, MAP FOREST or MAP MALL")
+				_say("Use: MAP PARK, FOREST, MALL or CAVES")
 		"modkey":
 			if online and words.size() == 2:
 				net.send({"t": "modkey", "key": words[1]})
@@ -1060,8 +1097,12 @@ func _sky() -> void:
 		colour = Color(0.55, 0.75, 0.95)
 		density = 0.003
 		ambient = Color(0.85, 0.85, 0.92)
+	if area == Area.CAVE and not swimming:
+		colour = Color(0.01, 0.01, 0.03)
+		density = 0.018
+		ambient = Color(0.2, 0.2, 0.3)
 	if sun_light:
-		sun_light.light_energy = 0.5 if area == Area.CITY else 0.9
+		sun_light.light_energy = 0.0 if area == Area.CAVE else (0.5 if area == Area.CITY else 0.9)
 	sky.background_color = colour
 	sky.fog_light_color = colour
 	sky.fog_density = density
@@ -2173,6 +2214,7 @@ func _build_stump() -> void:
 	build_root.add_child(preview)
 	_build_computer()
 	_build_wardrobe(Vector3(-3.45, HIGH, 0), PI / 2.0)
+	_portal(Vector3(2.7, HIGH, 1.7), "CAVES", "caves", null, Color(0.7, 0.4, 1.0), 0.9)
 	var travel := Node3D.new()
 	travel.position = Vector3(-2.4, HIGH, -2.5)
 	travel.rotation.y = PI / 4.0
@@ -2180,6 +2222,7 @@ func _build_stump() -> void:
 	_panel(travel, Vector3(0, 0.75, -0.1), Vector3(1.2, 0.7, 0.06), Color(0.15, 0.3, 0.45))
 	_text("TRAVEL", Vector3(0, 1.15, -0.05), travel, 0.004)
 	_button(travel, Vector3(0, 0.78, 0), "WATER PARK", Color(0.9, 0.7, 0.2), "goto", "beach", 0.6)
+	_button(travel, Vector3(0, 0.42, 0), "CAVES", Color(0.45, 0.3, 0.7), "goto", "caves", 0.6)
 	_button(travel, Vector3(0, 0.6, 0), "MALL", Color(0.3, 0.3, 0.55), "goto", "city", 0.6)
 	_text("CITY", Vector3(0, HIGH + 2.4, -(STUMP - 0.05)), build_root, 0.006)
 	_text("FOREST", Vector3(0, HIGH + 2.4, STUMP - 0.05), build_root, 0.006).rotation.y = PI
@@ -2193,6 +2236,8 @@ func _build_stump() -> void:
 	build_root = self
 	_build_tutorial()
 	_build_beach()
+	_build_caves()
+	_build_mines()
 
 func _screen_label(pos: Vector3, parent: Node, size: float, ink := Color.WHITE) -> Label3D:
 	var label := _text("", pos, parent, size)
@@ -2806,6 +2851,11 @@ func _in_pool(p: Vector3) -> bool:
 
 # the height of the water under a point, or far below when there is none
 func _water_level(p: Vector3) -> float:
+	if p.x > 300.0:
+		var q := p - Vector3(CAVE_AT.x, MINE_Y, 0)
+		if p.y < -30.0 and q.x > -14.0 and q.x < 14.0 and q.z > 36.0 and q.z < 58.0:
+			return MINE_Y + WATER_Y
+		return -1000.0
 	if p.z > 200.0 and p.y < 40.0:
 		for r in PARK_POOLS:
 			if p.x > r[0] and p.x < r[1] and p.z > BEACH.z + r[2] and p.z < BEACH.z + r[3]:
@@ -2816,6 +2866,10 @@ func _water_level(p: Vector3) -> float:
 	return -1000.0
 
 func _in_bounds(p: Vector3) -> bool:
+	if p.x > 300.0:
+		if p.y > -30.0:
+			return absf(p.x - CAVE_AT.x) < 32.5 and absf(p.z) < 32.5 and p.y > -1.0 and p.y < 13.8
+		return absf(p.x - CAVE_AT.x) < 31.0 and p.z > -31.0 and p.z < 62.0 and p.y > MINE_Y - 5.0 and p.y < MINE_Y + 6.0
 	if p.z > 200.0 and p.y < 40.0:
 		return absf(p.x) < 58.0 and p.z > BEACH.z - 42.0 and p.z < BEACH.z + 74.0 and p.y > -6.0 and p.y < 26.0
 	if p.y > 85.0:
@@ -2834,13 +2888,15 @@ func _area() -> Area:
 		return Area.MENU
 	if p.y > 25.0:
 		return Area.SKY_ROOM
+	if p.x > 300.0:
+		return Area.CAVE
 	if p.z > 200.0:
 		return Area.SHORE
 	return Area.CITY if p.x < -ARENA - 0.3 else Area.FOREST
 
 # the city is always casual
 func _mode_now() -> String:
-	return "CASUAL" if area == Area.CITY or area == Area.SHORE else MODES[mode]
+	return "CASUAL" if area == Area.CITY or area == Area.SHORE or area == Area.CAVE else MODES[mode]
 
 # ---------- bots and game modes ----------
 
@@ -3643,6 +3699,8 @@ func _wanted_track() -> String:
 		return "city"
 	if area == Area.SHORE:
 		return "forest"
+	if area == Area.CAVE:
+		return ""
 	if in_round and _mode_now() != "CASUAL":
 		return "tag"
 	return "forest" if MODES[mode] == "CASUAL" else ""
@@ -4170,6 +4228,309 @@ func _update_foods(delta: float) -> void:
 		if food_note > 0.0 and hud.text == "":
 			hud.text = food_text
 
+# ---------- the caves, the mines and the monster ----------
+
+const CRYSTALS := [Color(0.2, 0.9, 1.0), Color(1.0, 0.3, 0.9), Color(0.3, 1.0, 0.5), Color(1.0, 0.6, 0.2), Color(0.6, 0.4, 1.0)]
+
+# a glowing doorway in the floor: step over it to go where it says
+func _portal(pos: Vector3, words: String, action: String, value: Variant, c: Color, radius := 1.2) -> void:
+	var node := Node3D.new()
+	node.position = pos
+	build_root.add_child(node)
+	_cone(radius, radius, 0.03, _flat(Color(0.0, 0.0, 0.0)), Vector3(0, 0.02, 0), node)
+	_cone(radius * 0.6, radius * 0.6, 0.035, _flat(Color(0.02, 0.0, 0.06)), Vector3(0, 0.025, 0), node)
+	var ring := TorusMesh.new()
+	ring.inner_radius = radius
+	ring.outer_radius = radius + 0.12
+	_mesh(ring, _glow(c), Vector3(0, 0.05, 0), node)
+	var label := _text(words, Vector3(0, 1.5, 0), node, 0.006)
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.modulate = c.lightened(0.4)
+	portals.append({"node": node, "radius": radius, "action": action, "value": value})
+
+func _check_portals(delta: float) -> void:
+	portal_cool -= delta
+	if portal_cool > 0.0 or portals.is_empty():
+		return
+	var head := camera.global_position
+	for p in portals:
+		var node: Node3D = p.node
+		var at := node.global_position
+		if Vector2(head.x - at.x, head.z - at.z).length() < p.radius and head.y > at.y - 0.3 and head.y < at.y + 2.6:
+			portal_cool = 2.5
+			_press(p.action, p.value)
+			return
+
+func _crystal(at: Vector3, c: Color, big := 1.0) -> void:
+	var mat := _glow(c)
+	for k in 3:
+		var a := k * 2.1 + at.x
+		var h := (0.6 + 0.35 * k) * big
+		var spike := _cone(0.13 * big, 0.0, h, mat, at + Vector3(sin(a) * 0.15 * big, h / 2.0, cos(a) * 0.15 * big), build_root)
+		spike.rotation = Vector3(sin(a) * 0.25, 0, cos(a) * 0.25)
+
+func _lamp(at: Vector3, c: Color, reach := 9.0) -> void:
+	var light := OmniLight3D.new()
+	light.position = at
+	light.light_color = c
+	light.omni_range = reach
+	light.light_energy = 1.6
+	build_root.add_child(light)
+
+func _build_caves() -> void:
+	var room := Node3D.new()
+	room.position = CAVE_AT
+	add_child(room)
+	build_root = room
+	var rock := Color(0.38, 0.33, 0.4)
+	var random := RandomNumberGenerator.new()
+	random.seed = 77
+	_block(Vector3(0, -0.5, 0), Vector3(66, 1, 66), rock, 0.0, "rock")
+	for side in [-1.0, 1.0]:
+		_block(Vector3(side * 33.5, 7, 0), Vector3(2, 14, 68), rock, 0.0, "rock")
+		_block(Vector3(0, 7, side * 33.5), Vector3(68, 14, 2), rock, 0.0, "rock")
+	_block(Vector3(0, 14.5, 0), Vector3(68, 1, 68), rock, 0.0, "rock")
+	var stone := _material(rock.darkened(0.25))
+	cave_holes.clear()
+	for k in 8:
+		var a := k * TAU / 8.0
+		cave_holes.append(Vector3(cos(a) * 16.0, 0, sin(a) * 16.0))
+	for k in 40:
+		var at := Vector3(random.randf_range(-30.0, 30.0), 0, random.randf_range(-30.0, 30.0))
+		var clear := at.length() > 3.0 and absf(at.z - 28.0) > 4.0
+		for hole_at in cave_holes:
+			clear = clear and at.distance_to(hole_at) > 4.0
+		if not clear:
+			continue
+		var height := random.randf_range(1.0, 3.5)
+		_cone(random.randf_range(0.4, 0.9), 0.0, height, stone, at + Vector3(0, height / 2.0, 0), room)
+		var drip := random.randf_range(1.5, 4.5)
+		_cone(0.0, random.randf_range(0.3, 0.8), drip, stone, Vector3(at.x + random.randf_range(-3.0, 3.0), 14.0 - drip / 2.0, at.z + random.randf_range(-3.0, 3.0)), room)
+	for k in 10:
+		var at := Vector3(random.randf_range(-28.0, 28.0), 0, random.randf_range(-28.0, 28.0))
+		if at.length() > 4.0 and at.z < 24.0:
+			_block(at + Vector3(0, 0.6, 0), Vector3(random.randf_range(1.5, 3.0), 1.2, random.randf_range(1.5, 3.0)), rock.lightened(0.1), random.randf_range(0.0, 3.0), "rock")
+	for k in 34:
+		var at := Vector3(random.randf_range(-31.0, 31.0), 0, random.randf_range(-31.0, 31.0))
+		_crystal(at, CRYSTALS[k % 5], random.randf_range(0.8, 1.8))
+		if k % 4 == 0:
+			_lamp(at + Vector3(0, 1.5, 0), CRYSTALS[k % 5], 10.0)
+	for k in 8:
+		var tint: Color = CRYSTALS[k % 5]
+		_portal(cave_holes[k], "MINE %d" % (k + 1), "mine", k, tint, 1.5)
+		_crystal(cave_holes[k] + Vector3(2.0, 0, 0), tint, 1.3)
+		_crystal(cave_holes[k] + Vector3(-2.0, 0, 0), tint, 1.3)
+	_portal(Vector3(0, 0, 28.0), "UP TO THE STUMP", "gostump", null, Color(1.0, 0.9, 0.5), 1.5)
+	_lamp(Vector3(0, 4.0, 24.0), Color(1.0, 0.85, 0.6), 14.0)
+	_sign("THE CAVES\nJump in a glowing hole\nto reach the mines.\nBeware what lurks below.", Vector3(0, 2.6, 26.0), PI, 0.006)
+	build_root = self
+
+func _gen_maze() -> void:
+	mine_links.clear()
+	var random := RandomNumberGenerator.new()
+	random.seed = 11
+	for i in MINE_N:
+		for j in MINE_N:
+			mine_links[Vector2i(i, j)] = []
+	var stack: Array = [Vector2i(0, 0)]
+	var seen := {Vector2i(0, 0): true}
+	var steps := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	while not stack.is_empty():
+		var c: Vector2i = stack.back()
+		var options: Array = []
+		for d in steps:
+			var n: Vector2i = c + d
+			if n.x >= 0 and n.x < MINE_N and n.y >= 0 and n.y < MINE_N and not seen.has(n):
+				options.append(n)
+		if options.is_empty():
+			stack.pop_back()
+		else:
+			var pick: Vector2i = options[random.randi() % options.size()]
+			seen[pick] = true
+			mine_links[c].append(pick)
+			mine_links[pick].append(c)
+			stack.append(pick)
+	# a few loops, so the monster can come round the other way
+	for k in 16:
+		var c := Vector2i(random.randi() % MINE_N, random.randi() % MINE_N)
+		var d: Vector2i = steps[random.randi() % 4]
+		var n: Vector2i = c + d
+		if n.x >= 0 and n.x < MINE_N and n.y >= 0 and n.y < MINE_N and not mine_links[c].has(n):
+			mine_links[c].append(n)
+			mine_links[n].append(c)
+
+func _cell_centre(c: Vector2i) -> Vector3:
+	return Vector3(-28.0 + c.x * MINE_P, 0, -28.0 + c.y * MINE_P)
+
+func _cell_of(p: Vector3) -> Vector2i:
+	if absf(p.x) > 31.4 or absf(p.z) > 31.4:
+		return Vector2i(-1, -1)
+	return Vector2i(clampi(roundi((p.x + 28.0) / MINE_P), 0, MINE_N - 1), clampi(roundi((p.z + 28.0) / MINE_P), 0, MINE_N - 1))
+
+func _maze_path(a: Vector2i, b: Vector2i) -> Array:
+	var prev := {a: a}
+	var queue: Array = [a]
+	while not queue.is_empty():
+		var c: Vector2i = queue.pop_front()
+		if c == b:
+			break
+		for n in mine_links[c]:
+			if not prev.has(n):
+				prev[n] = c
+				queue.append(n)
+	if not prev.has(b):
+		return []
+	var path: Array = [b]
+	var cur: Vector2i = b
+	while cur != a:
+		cur = prev[cur]
+		path.push_front(cur)
+	return path
+
+func _build_mines() -> void:
+	var room := Node3D.new()
+	room.position = Vector3(CAVE_AT.x, MINE_Y, 0)
+	add_child(room)
+	mine_root = room
+	build_root = room
+	_gen_maze()
+	var rock := Color(0.3, 0.27, 0.36)
+	var random := RandomNumberGenerator.new()
+	random.seed = 5
+	var lake := [-14.0, 14.0, 36.0, 58.0]
+	_deck(-40.0, 40.0, -35.0, 65.0, [lake], rock)
+	_block(Vector3(0, -3.1, 47.0), Vector3(28, 1, 22), Color(0.3, 0.5, 0.65), 0.0, "rock")
+	_slab(Vector3(0, 0.0, 36.0), Vector3(0, -2.6, 42.0), 14.0, 0.5, Color(0.5, 0.45, 0.55))
+	_water_box(lake)
+	# outer walls and ceilings
+	for side in [-1.0, 1.0]:
+		_block(Vector3(side * 31.5, 3, 0), Vector3(1, 6, 64), rock, 0.0, "rock")
+		_block(Vector3(side * 22.5, 5, 47.0), Vector3(1, 10, 32), rock, 0.0, "rock")
+		_block(Vector3(side * 17.5, 3, 31.5), Vector3(28, 6, 1), rock, 0.0, "rock")
+	_block(Vector3(0, 3, -31.5), Vector3(64, 6, 1), rock, 0.0, "rock")
+	_block(Vector3(0, 5, 63.5), Vector3(46, 10, 1), rock, 0.0, "rock")
+	_block(Vector3(0, 6.5, 0), Vector3(66, 1, 66), rock.darkened(0.2), 0.0, "rock")
+	_block(Vector3(0, 10.5, 47.0), Vector3(46, 1, 32), rock.darkened(0.2), 0.0, "rock")
+	_block(Vector3(0, 6.5, -45.0), Vector3(90, 1, 24), rock.darkened(0.2), 0.0, "rock")
+	# the maze
+	for i in MINE_N:
+		for j in MINE_N:
+			var c := Vector2i(i, j)
+			var at := _cell_centre(c)
+			if i < MINE_N - 1 and not mine_links[c].has(Vector2i(i + 1, j)):
+				_block(at + Vector3(3.5, 3, 0), Vector3(1, 6, 8.0), rock, 0.0, "rock")
+			if j < MINE_N - 1 and not mine_links[c].has(Vector2i(i, j + 1)):
+				_block(at + Vector3(0, 3, 3.5), Vector3(8.0, 6, 1), rock, 0.0, "rock")
+			if random.randf() < 0.5:
+				var corner := Vector3(random.randf_range(-2.4, 2.4), 0, random.randf_range(-2.4, 2.4))
+				var tint: Color = CRYSTALS[random.randi() % 5]
+				_crystal(at + corner, tint, random.randf_range(0.8, 1.6))
+				if (i + j) % 2 == 0 and lamps_made < 16:
+					lamps_made += 1
+					_lamp(at + corner + Vector3(0, 2.0, 0), tint, 8.0)
+	# the lake at the back
+	for k in 16:
+		var side := -1.0 if k % 2 == 0 else 1.0
+		var spot := Vector3(side * random.randf_range(16.0, 21.0), 0, random.randf_range(34.0, 62.0))
+		_crystal(spot, CRYSTALS[k % 5], random.randf_range(1.5, 2.6))
+	_lamp(Vector3(0, 6.0, 47.0), Color(0.3, 0.8, 1.0), 20.0)
+	_lamp(Vector3(0, 6.0, 38.0), Color(0.8, 0.4, 1.0), 14.0)
+	_sign("THE LAKE\nthe monster cannot reach you here", Vector3(0, 2.6, 34.0), PI, 0.006)
+	_portal(Vector3(0, 0, 61.0), "EXIT TO THE CAVES", "cave_exit", null, Color(1.0, 1.0, 1.0), 1.4)
+	for k in MINE_CELLS.size():
+		var tint: Color = CRYSTALS[k % 5]
+		_portal(_cell_centre(MINE_CELLS[k]), "UP", "cave_hole", k, tint, 1.0)
+	_build_monster(room)
+	build_root = self
+
+func _build_monster(room: Node3D) -> void:
+	var m := Node3D.new()
+	room.add_child(m)
+	var black := _material(Color(0.05, 0.04, 0.07))
+	_ball(0.5, black, Vector3(0, 1.9, 0), m).scale = Vector3(1.0, 2.0, 0.8)
+	_ball(0.4, black, Vector3(0, 3.3, 0.1), m).scale = Vector3(1.0, 1.1, 1.2)
+	for s in [-1.0, 1.0]:
+		var arm := _cone(0.13, 0.05, 2.6, black, Vector3(s * 0.75, 1.7, 0.15), m)
+		arm.rotation = Vector3(0.15, 0, s * 0.2)
+		for f in 3:
+			var claw := _cone(0.03, 0.0, 0.35, _material(Color(0.8, 0.8, 0.7)), Vector3(s * (0.95 + f * 0.04), 0.35, 0.25 + (f - 1) * 0.07), m)
+			claw.rotation.z = s * 0.15
+		_cone(0.2, 0.1, 1.6, black, Vector3(s * 0.28, 0.8, 0), m)
+	monster_eyes = Node3D.new()
+	m.add_child(monster_eyes)
+	monster_eyes.position = Vector3(0, 3.4, 0.45)
+	for s in [-1.0, 1.0]:
+		_ball(0.08, _glow(Color(1.0, 0.1, 0.05)), Vector3(s * 0.16, 0, 0), monster_eyes)
+	for k in 7:
+		_cone(0.025, 0.0, 0.12, _material(Color(0.9, 0.9, 0.85)), Vector3(-0.15 + k * 0.05, 3.12, 0.5), m)
+	m.position = _cell_centre(mon_cell)
+	monster = m
+
+func _update_monster(delta: float) -> void:
+	if monster == null or area != Area.CAVE or player.global_position.y > MINE_Y + 30.0:
+		return
+	mon_grace -= delta
+	mon_wait -= delta
+	mon_think -= delta
+	if mon_stun > 0.0:
+		mon_stun -= delta
+		return
+	var me := monster.position
+	var head := mine_root.to_local(camera.global_position)
+	var pc := _cell_of(head)
+	if mon_think <= 0.0:
+		mon_think = 0.3
+		var here := _cell_of(me)
+		if here.x >= 0:
+			mon_cell = here
+		var hunting := false
+		if pc.x >= 0 and mon_grace <= 0.0:
+			var path := _maze_path(mon_cell, pc)
+			hunting = not path.is_empty() and path.size() <= 7
+			if hunting:
+				mon_next = path[1] if path.size() > 1 else pc
+		if hunting and not mon_chase:
+			_say("Something is hunting you. RUN!")
+		mon_chase = hunting
+		if not hunting:
+			if mon_cell == mon_goal:
+				mon_wait = randf_range(1.5, 4.0)
+				mon_goal = Vector2i(randi() % MINE_N, randi() % MINE_N)
+			var route := _maze_path(mon_cell, mon_goal)
+			mon_next = route[1] if route.size() > 1 else mon_cell
+	monster_eyes.scale = Vector3.ONE * (1.7 if mon_chase else 1.0)
+	var flat_to_me := Vector2(me.x - head.x, me.z - head.z).length()
+	if not mon_chase and mon_wait > 0.0:
+		return
+	var dest := _cell_centre(mon_next)
+	if mon_chase and _cell_of(me) == pc:
+		dest = Vector3(head.x, 0, head.z)
+	var flat := Vector3(dest.x - me.x, 0, dest.z - me.z)
+	if flat.length() > 0.05:
+		monster.position += flat.normalized() * minf((4.4 if mon_chase else 1.8) * delta, flat.length())
+		monster.rotation.y = lerp_angle(monster.rotation.y, atan2(flat.x, flat.z), minf(1.0, 8.0 * delta))
+	monster.position = Vector3(clampf(monster.position.x, -30.5, 30.5), 0, clampf(monster.position.z, -30.5, 30.5))
+	if mon_chase:
+		mon_beat -= delta
+		if mon_beat <= 0.0:
+			mon_beat = 0.25 + flat_to_me * 0.03
+			var strength := clampf(1.0 - flat_to_me / 14.0, 0.1, 0.9)
+			_buzz(0, strength, 0.08)
+			_buzz(1, strength, 0.08)
+		if flat_to_me < 1.2 and absf(head.y - 1.5) < 3.0:
+			_monster_catch()
+
+func _monster_catch() -> void:
+	_say("The monster got you! You wake up in the caves.")
+	_buzz(0, 1.0, 0.4)
+	_buzz(1, 1.0, 0.4)
+	_teleport(CAVE_AT + Vector3(0, 0.75, 22.0))
+	mon_stun = 5.0
+	mon_chase = false
+	mon_cell = Vector2i(6, 6)
+	mon_goal = Vector2i(2, 2)
+	monster.position = _cell_centre(mon_cell)
+
 # ---------- free food and goodies in the mall ----------
 
 const EDIBLE := ["APPLE", "PIZZA", "BURGER", "CAKE", "DONUT", "CHEESE", "COFFEE", "FRIES", "SODA", "POPCORN", "ICE CREAM", "BREAD", "CANDY"]
@@ -4512,6 +4873,8 @@ func _check_mods() -> void:
 	_board(get_physics_process_delta_time())
 	_check_stand_sliders()
 	_check_pulls()
+	_check_portals(get_physics_process_delta_time())
+	_update_monster(get_physics_process_delta_time())
 	_update_mall(get_physics_process_delta_time())
 	_arcade_update(get_physics_process_delta_time())
 	_voice(get_physics_process_delta_time())
