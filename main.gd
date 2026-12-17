@@ -1818,7 +1818,7 @@ func _rope(a: Vector3, b: Vector3, thick := 0.05, c := Color(0.55, 0.42, 0.25)) 
 # ---------- the water park ----------
 
 # a floor with holes cut in it for pools. holes are [x0, x1, z0, z1]
-func _deck(x0: float, x1: float, z0: float, z1: float, holes: Array, c: Color) -> void:
+func _deck(x0: float, x1: float, z0: float, z1: float, holes: Array, c: Color, surface := "rock") -> void:
 	var cuts := [z0, z1]
 	for h in holes:
 		cuts.append(h[2])
@@ -1838,7 +1838,7 @@ func _deck(x0: float, x1: float, z0: float, z1: float, holes: Array, c: Color) -
 		var from := x0
 		for g in gaps + [[x1, x1, 0.0, 0.0]]:
 			if g[0] > from + 0.01:
-				_block(Vector3((from + g[0]) / 2.0, -2.0, zm), Vector3(g[0] - from, 4.0, zb - za), c, 0.0, "rock")
+				_block(Vector3((from + g[0]) / 2.0, -2.0, zm), Vector3(g[0] - from, 4.0, zb - za), c, 0.0, surface)
 			from = g[1]
 
 # a giant slide through a list of points: a chute with side walls, and a push zone for the player
@@ -4394,33 +4394,38 @@ func _build_mines() -> void:
 	mine_root = room
 	build_root = room
 	_gen_maze()
-	var rock := Color(0.3, 0.27, 0.36)
+	var rock := Color(0.55, 0.36, 0.2)
 	var random := RandomNumberGenerator.new()
 	random.seed = 5
 	var lake := [-14.0, 14.0, 36.0, 58.0]
-	_deck(-40.0, 40.0, -35.0, 65.0, [lake], rock)
-	_block(Vector3(0, -3.1, 47.0), Vector3(28, 1, 22), Color(0.3, 0.5, 0.65), 0.0, "rock")
+	_deck(-40.0, 40.0, -35.0, 65.0, [lake], rock, "grass")
+	_block(Vector3(0, -3.1, 47.0), Vector3(28, 1, 22), Color(0.45, 0.35, 0.25), 0.0, "grass")
 	_slab(Vector3(0, 0.0, 36.0), Vector3(0, -2.6, 42.0), 14.0, 0.5, Color(0.5, 0.45, 0.55))
 	_water_box(lake)
 	# outer walls and ceilings
 	for side in [-1.0, 1.0]:
-		_block(Vector3(side * 31.5, 3, 0), Vector3(1, 6, 64), rock, 0.0, "rock")
-		_block(Vector3(side * 22.5, 5, 47.0), Vector3(1, 10, 32), rock, 0.0, "rock")
-		_block(Vector3(side * 17.5, 3, 31.5), Vector3(28, 6, 1), rock, 0.0, "rock")
-	_block(Vector3(0, 3, -31.5), Vector3(64, 6, 1), rock, 0.0, "rock")
-	_block(Vector3(0, 5, 63.5), Vector3(46, 10, 1), rock, 0.0, "rock")
-	_block(Vector3(0, 6.5, 0), Vector3(66, 1, 66), rock.darkened(0.2), 0.0, "rock")
-	_block(Vector3(0, 10.5, 47.0), Vector3(46, 1, 32), rock.darkened(0.2), 0.0, "rock")
-	_block(Vector3(0, 6.5, -45.0), Vector3(90, 1, 24), rock.darkened(0.2), 0.0, "rock")
+		_block(Vector3(side * 31.5, 3, 0), Vector3(1, 6, 64), rock, 0.0, "grass")
+		_block(Vector3(side * 22.5, 5, 47.0), Vector3(1, 10, 32), rock, 0.0, "grass")
+		_block(Vector3(side * 17.5, 3, 31.5), Vector3(28, 6, 1), rock, 0.0, "grass")
+	_block(Vector3(0, 3, -31.5), Vector3(64, 6, 1), rock, 0.0, "grass")
+	_block(Vector3(0, 5, 63.5), Vector3(46, 10, 1), rock, 0.0, "grass")
+	_block(Vector3(0, 6.5, 0), Vector3(66, 1, 66), Color(0.4, 0.26, 0.15), 0.0, "grass")
+	_block(Vector3(0, 10.5, 47.0), Vector3(46, 1, 32), Color(0.4, 0.26, 0.15), 0.0, "grass")
+	_block(Vector3(0, 6.5, -45.0), Vector3(90, 1, 24), Color(0.4, 0.26, 0.15), 0.0, "grass")
 	# the maze
 	for i in MINE_N:
 		for j in MINE_N:
 			var c := Vector2i(i, j)
 			var at := _cell_centre(c)
 			if i < MINE_N - 1 and not mine_links[c].has(Vector2i(i + 1, j)):
-				_block(at + Vector3(3.5, 3, 0), Vector3(1, 6, 8.0), rock, 0.0, "rock")
+				_block(at + Vector3(3.5, 3, 0), Vector3(1, 6, 8.0), rock, 0.0, "grass")
 			if j < MINE_N - 1 and not mine_links[c].has(Vector2i(i, j + 1)):
-				_block(at + Vector3(0, 3, 3.5), Vector3(8.0, 6, 1), rock, 0.0, "rock")
+				_block(at + Vector3(0, 3, 3.5), Vector3(8.0, 6, 1), rock, 0.0, "grass")
+			if (i + j) % 2 == 0:
+				var timber := Color(0.35, 0.22, 0.1)
+				_panel(room, at + Vector3(0, 5.8, 0), Vector3(6.0, 0.3, 0.35), timber)
+				for s in [-1.0, 1.0]:
+					_panel(room, at + Vector3(s * 2.9, 2.9, 0), Vector3(0.35, 5.8, 0.35), timber)
 			if random.randf() < 0.5:
 				var corner := Vector3(random.randf_range(-2.4, 2.4), 0, random.randf_range(-2.4, 2.4))
 				var tint: Color = CRYSTALS[random.randi() % 5]
@@ -4486,7 +4491,7 @@ func _update_monster(delta: float) -> void:
 		var hunting := false
 		if pc.x >= 0 and mon_grace <= 0.0:
 			var path := _maze_path(mon_cell, pc)
-			hunting = not path.is_empty() and path.size() <= 7
+			hunting = not path.is_empty() and path.size() <= 40
 			if hunting:
 				mon_next = path[1] if path.size() > 1 else pc
 		if hunting and not mon_chase:
@@ -4507,7 +4512,7 @@ func _update_monster(delta: float) -> void:
 		dest = Vector3(head.x, 0, head.z)
 	var flat := Vector3(dest.x - me.x, 0, dest.z - me.z)
 	if flat.length() > 0.05:
-		monster.position += flat.normalized() * minf((4.4 if mon_chase else 1.8) * delta, flat.length())
+		monster.position += flat.normalized() * minf((11.0 if mon_chase else 2.2) * delta, flat.length())
 		monster.rotation.y = lerp_angle(monster.rotation.y, atan2(flat.x, flat.z), minf(1.0, 8.0 * delta))
 	monster.position = Vector3(clampf(monster.position.x, -30.5, 30.5), 0, clampf(monster.position.z, -30.5, 30.5))
 	if mon_chase:
@@ -4517,7 +4522,7 @@ func _update_monster(delta: float) -> void:
 			var strength := clampf(1.0 - flat_to_me / 14.0, 0.1, 0.9)
 			_buzz(0, strength, 0.08)
 			_buzz(1, strength, 0.08)
-		if flat_to_me < 1.2 and absf(head.y - 1.5) < 3.0:
+		if flat_to_me < 1.6 and absf(head.y - 1.5) < 3.0:
 			_monster_catch()
 
 func _monster_catch() -> void:
