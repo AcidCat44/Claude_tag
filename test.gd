@@ -419,7 +419,7 @@ func run() -> void:
 	game._press("tvplay", null)
 	expect(not game.tv_player.paused, "PLAY resumes")
 	game._press("tvnext", null)
-	expect(game.tv_clip == 1, "NEXT CLIP changes the clip")
+	expect(game.tv_at == 1, "NEXT CLIP changes the clip")
 	game._press("tvclear", null)
 	# the fridge and food
 	game._press("fridge", null)

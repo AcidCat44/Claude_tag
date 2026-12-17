@@ -126,7 +126,7 @@ var tint: MeshInstance3D
 var sky: Environment
 var stand_board: Node3D
 var tv_clips: Array = []
-var tv_clip := -1
+var tv_at := -1
 var tv_player: VideoStreamPlayer
 var tv_view: SubViewport
 var tv_status: Label3D
@@ -664,10 +664,10 @@ func _press(action: String, value: Variant) -> void:
 			_tv_status()
 		"tvnext":
 			if not tv_clips.is_empty():
-				_tv_load(tv_clip + 1)
+				_tv_load(tv_at + 1)
 		"tvprev":
 			if not tv_clips.is_empty():
-				_tv_load(tv_clip - 1)
+				_tv_load(tv_at - 1)
 		"tvclear":
 			tv_player.stop()
 			tv_player.stream = null
@@ -4084,8 +4084,8 @@ func _tv_scan() -> void:
 func _tv_load(index: int) -> void:
 	if tv_clips.is_empty():
 		return
-	tv_clip = posmod(index, tv_clips.size())
-	var path: String = tv_clips[tv_clip][1]
+	tv_at = posmod(index, tv_clips.size())
+	var path: String = tv_clips[tv_at][1]
 	var stream: VideoStream
 	if path.begins_with("res://"):
 		stream = load(path) as VideoStream
@@ -4110,7 +4110,7 @@ func _tv_play() -> void:
 		_say("No TV clips found. See the README: TV clips.")
 		return
 	if tv_player.stream == null:
-		_tv_load(maxi(tv_clip, 0))
+		_tv_load(maxi(tv_at, 0))
 	else:
 		tv_player.paused = false
 		if not tv_player.is_playing():
@@ -4125,7 +4125,7 @@ func _tv_status() -> void:
 	elif tv_player.stream == null:
 		tv_status.text = "%d clips ready\npress PLAY" % tv_clips.size()
 	else:
-		tv_status.text = "%s\n%s  %s" % [tv_clips[tv_clip][0], "PAUSED" if tv_player.paused else "PLAYING", str(TV_SPEEDS[tv_speed_at]) + "x"]
+		tv_status.text = "%s\n%s  %s" % [tv_clips[tv_at][0], "PAUSED" if tv_player.paused else "PLAYING", str(TV_SPEEDS[tv_speed_at]) + "x"]
 
 # faster: run the decoder extra times each frame. slower: play in short bursts
 func _tv_tick(delta: float) -> void:
