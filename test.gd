@@ -305,7 +305,7 @@ func run() -> void:
 	game._teleport(game.portals[0].node.global_position + Vector3(0, 0.2, 0))
 	game.portal_cool = 0.0
 	await ticks(5)
-	expect(game.area == game.Area.CAVE and game.camera.global_position.y > -30.0 and game._in_bounds(game.camera.global_position), "the hole in the stump drops into the caves")
+	expect(game.area == game.Area.CAVE and game.camera.global_position.y > -30.0 and game._in_bounds(game.camera.global_position), "the hole in the stump drops into the caves (area %s cam %s portal %s cool %s)" % [game.area, game.camera.global_position, game.portals[0].node.global_position, game.portal_cool])
 	game._press("mine", 0)
 	await ticks(30)
 	expect(game.area == game.Area.CAVE and game.camera.global_position.y < -50.0 and game._in_bounds(game.camera.global_position), "a shaft leads down to the mines (%s)" % game.camera.global_position)
