@@ -318,7 +318,10 @@ func run() -> void:
 	for i in 10:
 		game.mon_think = 0.0
 		game._update_monster(0.05)
-	expect(game.camera.global_position.y > -30.0 and game.mon_stun > 0.0, "the monster catches you and sends you back up")
+	expect(game.mon_scare > 0.0 and game.scare_face != null and game.camera.global_position.y < -30.0, "the monster's jumpscare starts where you were caught")
+	for i in 40:
+		game._update_monster(0.05)
+	expect(game.scare_face == null and game.camera.global_position.y > -30.0 and game.mon_stun > 0.0, "after the scare the monster sends you back up")
 	game._teleport(game.mine_root.to_global(Vector3(-12.0, 0.75, 30.0)))
 	await ticks(10)
 	game.mon_stun = 0.0

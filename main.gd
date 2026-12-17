@@ -156,6 +156,9 @@ var mon_next := Vector2i(3, 3)
 var mon_chase := false
 var mon_wait := 0.0
 var mon_stun := 0.0
+var mon_scare := 0.0
+var scare_face: Node3D
+var scare_voice: AudioStreamPlayer
 var mon_think := 0.0
 var mon_grace := 0.0
 var mon_beat := 0.0
@@ -993,7 +996,36 @@ func _make_sounds() -> void:
 		"rock": _noise(0.07, 0.6, 320.0),
 		"splash": _noise(0.4, 0.15, 0.0),
 		"munch": _noise(0.18, 0.35, 140.0),
+		"scream": _scream(),
 	}
+
+# a harsh rising screech with a deep boom underneath, for the monster
+func _scream() -> AudioStreamWAV:
+	var rate := 22050
+	var seconds := 1.7
+	var count := int(seconds * rate)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var phase_a := 0.0
+	var phase_b := 0.0
+	var grit := 0.0
+	for i in count:
+		var s := float(i) / rate
+		var pitch := 520.0 + 700.0 * minf(s / 0.5, 1.0) + sin(s * 38.0) * 90.0
+		phase_a += TAU * pitch / rate
+		phase_b += TAU * pitch * 1.507 / rate
+		grit = lerp(grit, randf_range(-1.0, 1.0), 0.5)
+		var voice := sin(phase_a) + 0.8 * sin(phase_b) + grit * 0.9
+		voice = clampf(voice * 2.6, -1.0, 1.0)
+		var boom := sin(TAU * (60.0 - 25.0 * minf(s, 1.0)) * s) * exp(-s * 2.5) * 1.2
+		var envelope := 1.0 if s < 1.1 else pow(1.0 - (s - 1.1) / 0.6, 1.5)
+		var sample := clampf((voice * 0.75 * envelope + boom) * 0.9, -1.0, 1.0)
+		data.encode_s16(i * 2, int(sample * 32000))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.data = data
+	return wav
 
 # a short decaying burst of filtered noise, plus an optional tone
 func _noise(seconds: float, brightness: float, tone: float) -> AudioStreamWAV:
@@ -4861,6 +4893,9 @@ func _update_monster(delta: float) -> void:
 	mon_grace -= delta
 	mon_wait -= delta
 	mon_think -= delta
+	if mon_scare > 0.0:
+		_scare_tick(delta)
+		return
 	if mon_stun > 0.0:
 		mon_stun -= delta
 		return
@@ -4909,10 +4944,52 @@ func _update_monster(delta: float) -> void:
 		if flat_to_me < 1.6 and absf(head.y - 1.5) < 3.0:
 			_monster_catch()
 
+# the jumpscare: the monster's face fills your view for a moment, with a scream
 func _monster_catch() -> void:
-	_say("The monster got you! You wake up in the caves.")
-	_buzz(0, 1.0, 0.4)
-	_buzz(1, 1.0, 0.4)
+	if mon_scare > 0.0:
+		return
+	mon_scare = 1.7
+	scare_face = Node3D.new()
+	camera.add_child(scare_face)
+	scare_face.position = Vector3(0, 0, -0.8)
+	var black := _material(Color(0.02, 0.01, 0.03))
+	_panel(scare_face, Vector3(0, 0, -0.35), Vector3(3.0, 3.0, 0.01), Color(0.25, 0.0, 0.0)).material_override = _flat(Color(0.25, 0.0, 0.0))
+	_ball(0.45, black, Vector3.ZERO, scare_face).scale = Vector3(1.0, 1.25, 0.6)
+	for s in [-1.0, 1.0]:
+		var eye := _ball(0.07, _glow(Color(1.0, 0.1, 0.05)), Vector3(s * 0.17, 0.2, 0.22), scare_face)
+		eye.scale = Vector3(1.4, 0.7, 0.6)
+		eye.rotation.z = s * 0.4
+	var mouth := _ball(0.22, _material(Color(0.35, 0.0, 0.02)), Vector3(0, -0.2, 0.2), scare_face)
+	mouth.scale = Vector3(1.2, 0.9, 0.3)
+	for k in 9:
+		var x := -0.2 + k * 0.05
+		var top := _cone(0.025, 0.0, 0.12, _material(Color(0.95, 0.95, 0.85)), Vector3(x, -0.13, 0.29), scare_face)
+		top.rotation.x = PI
+		_cone(0.025, 0.0, 0.1, _material(Color(0.95, 0.95, 0.85)), Vector3(x + 0.02, -0.32, 0.29), scare_face)
+	scare_voice = AudioStreamPlayer.new()
+	scare_voice.stream = sounds["scream"]
+	scare_voice.volume_db = 6.0
+	add_child(scare_voice)
+	scare_voice.finished.connect(scare_voice.queue_free)
+	scare_voice.play()
+	_buzz(0, 1.0, 1.2)
+	_buzz(1, 1.0, 1.2)
+	_say("THE MONSTER GOT YOU!")
+
+func _scare_tick(delta: float) -> void:
+	mon_scare -= delta
+	var spent := 1.7 - mon_scare
+	# lunges at you, shaking
+	var lunge := 0.35 + minf(spent / 0.25, 1.0) * 0.45
+	scare_face.position = Vector3(randf_range(-0.03, 0.03), randf_range(-0.03, 0.03), -1.15 + lunge)
+	scare_face.scale = Vector3.ONE * (1.0 + 0.25 * sin(spent * 40.0))
+	if mon_scare <= 0.0:
+		scare_face.queue_free()
+		scare_face = null
+		_monster_sent_you_back()
+
+func _monster_sent_you_back() -> void:
+	_say("You wake up in the caves.")
 	_teleport(CAVE_AT + CAVE_SPAWN)
 	mon_stun = 5.0
 	mon_chase = false
