@@ -200,7 +200,13 @@ func run() -> void:
 			await ticks(1)
 		expect(game._in_bounds(game.camera.global_position), "cannot escape going %s" % push)
 
-	expect(game.ITEMS.size() == 16, "16 cosmetics")
+	expect(game.ITEMS.size() == 22, "22 cosmetics")
+	game.last_daily = ""
+	game.coins = 0
+	game._daily()
+	expect(game.coins == 100, "the daily reward is 100 coins")
+	game._daily()
+	expect(game.coins == 100, "only one reward per day")
 	game.owned = game.ITEMS.duplicate()
 	game._press("wear", "SUNGLASSES")
 	game._press("wear", "EYE PATCH")
@@ -241,9 +247,9 @@ func run() -> void:
 	game.hands[1].global_position = tag_parent.to_global(tag.rest + Vector3(0, -0.4, 0))
 	game._check_pulls()
 	expect(game.owned == [tag.item] and game.coins == 100 - int(game.PRICES[tag.item]), "pulling a tag buys the item")
-	var treats: Array = game.mall_items.filter(func(f): return f.edible)
-	treats.sort_custom(func(a, b): return (a.node as Node3D).global_position.distance_to(game.player.global_position) < (b.node as Node3D).global_position.distance_to(game.player.global_position))
-	var treat: Dictionary = treats[0]
+	var treat: Dictionary = game.mall_items.filter(func(f): return f.edible)[0]
+	game._teleport((treat.node as Node3D).global_position + Vector3(0, 0.2, -2.5))
+	await ticks(5)
 	game.hands[1].visible = true
 	game.grips[1] = 1.0
 	game.hands[1].global_position = (treat.node as Node3D).global_position

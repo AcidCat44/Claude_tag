@@ -58,13 +58,17 @@ const DEV_PHRASE := "i am a miner"
 const REPO := "AcidCat44/Claude_tag"
 const DEFAULT_SERVER := "wss://claude-tag-server.onrender.com"
 const TURNS := ["SNAP", "SMOOTH", "OFF"]
-const ITEMS := ["TOP HAT", "PARTY HAT", "CROWN", "WIZARD HAT", "PROPELLER CAP", "HALO", "GLASSES", "SUNGLASSES", "EYE PATCH", "SNORKEL", "BOW TIE", "SCARF", "HEADPHONES", "FLOWER", "CAPE", "BACKPACK"]
+const ITEMS := ["TOP HAT", "PARTY HAT", "CROWN", "WIZARD HAT", "PROPELLER CAP", "HALO", "GLASSES", "SUNGLASSES", "EYE PATCH", "SNORKEL", "BOW TIE", "SCARF", "HEADPHONES", "FLOWER", "CAPE", "BACKPACK",
+	"BOXING GLOVES", "GOLD PAWS", "STAR SPARKS", "ICE MITTS", "SLIME PAWS", "FLAME PAWS"]
+const HANDGEAR := ["BOXING GLOVES", "GOLD PAWS", "STAR SPARKS", "ICE MITTS", "SLIME PAWS", "FLAME PAWS"]
 const PRICES := {"TOP HAT": 30, "PARTY HAT": 15, "CROWN": 60, "WIZARD HAT": 40, "PROPELLER CAP": 25, "HALO": 50, "GLASSES": 15,
-	"SUNGLASSES": 20, "EYE PATCH": 10, "SNORKEL": 25, "BOW TIE": 15, "SCARF": 20, "HEADPHONES": 35, "FLOWER": 10, "CAPE": 45, "BACKPACK": 30}
+	"SUNGLASSES": 20, "EYE PATCH": 10, "SNORKEL": 25, "BOW TIE": 15, "SCARF": 20, "HEADPHONES": 35, "FLOWER": 10, "CAPE": 45, "BACKPACK": 30,
+	"BOXING GLOVES": 40, "GOLD PAWS": 80, "STAR SPARKS": 60, "ICE MITTS": 35, "SLIME PAWS": 30, "FLAME PAWS": 70}
 const CATEGORIES := [["HATS", ["TOP HAT", "PARTY HAT", "CROWN", "WIZARD HAT", "PROPELLER CAP", "HALO"]],
 	["FACE", ["GLASSES", "SUNGLASSES", "EYE PATCH", "SNORKEL"]],
 	["NECK", ["BOW TIE", "SCARF", "HEADPHONES", "FLOWER"]],
-	["BACK", ["CAPE", "BACKPACK", "ADMIN"]]]
+	["BACK", ["CAPE", "BACKPACK", "ADMIN"]],
+	["HANDS", ["BOXING GLOVES", "GOLD PAWS", "STAR SPARKS", "ICE MITTS", "SLIME PAWS", "FLAME PAWS"]]]
 const HATS := ["TOP HAT", "PARTY HAT", "CROWN", "WIZARD HAT", "PROPELLER CAP", "HALO"]
 const EYEWEAR := ["GLASSES", "SUNGLASSES", "EYE PATCH", "SNORKEL"]
 const BEACH := Vector3(0, 0, 300)
@@ -134,7 +138,12 @@ var stand_sliders: Array = []
 var mod_buttons := {}
 var mod_pages: Array = []
 var swim_fast := false
-var coins := 50
+var coins := 0
+var last_daily := ""
+var daily_note := false
+var tv_clip := ""
+var tv_poll := 0.0
+var hands_dressed := false
 var developer_codes: Array = []
 var stand_tab := 0
 var stand_cells: Array = []
@@ -334,12 +343,14 @@ func _load_settings() -> void:
 		rounds_played = int(file.get_value("player", "rounds_played", 0))
 		vessel_done = bool(file.get_value("player", "vessel_done", false))
 		player_code = str(file.get_value("player", "player_code", ""))
-		coins = int(file.get_value("player", "coins", 50))
+		coins = int(file.get_value("player", "coins", 0))
+		last_daily = str(file.get_value("player", "last_daily", ""))
 	if player_code.length() != 6:
 		player_code = ""
 		for i in 6:
 			player_code += "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[randi_range(0, 31)]
 	_whitelist()
+	_daily()
 
 # developers are whoever is listed in developers.txt: there is no command to become one
 func _whitelist() -> void:
@@ -352,6 +363,17 @@ func _whitelist() -> void:
 	developer = player_code.to_upper() in developer_codes
 	if developer and not "ADMIN" in owned:
 		owned.append("ADMIN")
+
+# 100 free coins once a day: the only way to earn them
+func _daily() -> void:
+	var today := Time.get_date_string_from_system()
+	if last_daily != today:
+		last_daily = today
+		coins += 100
+		daily_note = true
+
+func _coins_text() -> String:
+	return "INFINITE" if developer else str(coins)
 
 func _buy(item: String) -> void:
 	if item in owned:
@@ -389,6 +411,8 @@ func _group(item: String) -> Array:
 		return HATS
 	if item in EYEWEAR:
 		return EYEWEAR
+	if item in HANDGEAR:
+		return HANDGEAR
 	return []
 
 func _apply_settings() -> void:
@@ -413,7 +437,7 @@ func _apply_settings() -> void:
 	match page:
 		"ROOM":
 			var now := "PRIVATE %s" % room_code if private_lobby else "PUBLIC"
-			screen_text.text = "ROOM: %s\n\nTYPE A 4 LETTER CODE\nCODE: %s\nENTER = PRIVATE ROOM\nOPTION 1 = PUBLIC\n\nYOUR PLAYER CODE: %s\n%s\nCOINS: %d" % [now, typed, player_code, _room_status(), coins]
+			screen_text.text = "ROOM: %s\n\nTYPE A 4 LETTER CODE\nCODE: %s\nENTER = PRIVATE ROOM\nOPTION 1 = PUBLIC\n\nYOUR PLAYER CODE: %s\n%s\nCOINS: %s (100 FREE EVERY DAY)" % [now, typed, player_code, _room_status(), _coins_text()]
 		"NAME":
 			screen_text.text = "NAME: %s_\n\nTYPE YOUR NAME\nDEL = ERASE" % player_name
 		"COLOUR":
@@ -445,6 +469,8 @@ func _apply_settings() -> void:
 	for cat in [preview] + mirrors:
 		cat.get_node("Tag").text = player_name
 		_dress(cat, worn)
+	for h in hands:
+		_dress_paw(h, worn)
 	var file := ConfigFile.new()
 	file.set_value("player", "name", player_name)
 	file.set_value("player", "code", _code())
@@ -455,6 +481,7 @@ func _apply_settings() -> void:
 	file.set_value("player", "bot_command", mini(bot_count, 20))     # huge numbers are not reloaded
 	file.set_value("player", "owned", owned)
 	file.set_value("player", "coins", coins)
+	file.set_value("player", "last_daily", last_daily)
 	file.set_value("player", "tutorial_done", tutorial_done)
 	file.set_value("player", "tags_total", tags_total)
 	file.set_value("player", "rounds_won", rounds_won)
@@ -562,6 +589,9 @@ func _press(action: String, value: Variant) -> void:
 		"rmute":
 			if value >= 1 and value <= roster_ids.size():
 				_mute_id(roster_ids[value - 1])
+		"rgift":
+			if value >= 1 and value <= roster_ids.size():
+				_gift_id(roster_ids[value - 1])
 		"rreport":
 			if value >= 1 and value <= roster_ids.size():
 				_report_id(roster_ids[value - 1])
@@ -571,10 +601,12 @@ func _press(action: String, value: Variant) -> void:
 		"tvopen":
 			if tv_id != "":
 				OS.shell_open("https://www.youtube.com/watch?v=" + tv_id)
+		"tvpaste":
+			_tv_paste(true)
 		"tvclear":
 			tv_id = ""
 			tv_screen.material_override = _flat(Color(0.03, 0.03, 0.08))
-			tv_label.text = "TV\n\nType  TV <youtube link>\non the stump PC"
+			tv_label.text = "TV\n\nCOPY A YOUTUBE LINK\nit loads here by itself\n(or press PASTE)"
 		"dev_exit":
 			_teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
 		"dev_fly":
@@ -1365,7 +1397,7 @@ func _build_store() -> void:
 	for i in ITEMS.size():
 		var item: String = ITEMS[i]
 		var stand := Node3D.new()
-		stand.position = Vector3(_u(u0 + 0.9 + (i % 8) * 1.75), 0, -20.6 + (i / 8) * 6.0)
+		stand.position = Vector3(_u(u0 + 0.9 + (i % 8) * 1.75), 0, -20.6 + (i / 8) * 4.6)
 		build_root.add_child(stand)
 		_block(stand.position + Vector3(0, 0.3, 0), Vector3(0.9, 0.6, 0.7), Color(0.22, 0.14, 0.1))
 		_panel(stand, Vector3(0, 0.62, 0), Vector3(1.0, 0.04, 0.8), Color(0.75, 0.6, 0.2))
@@ -1400,7 +1432,7 @@ func _build_store() -> void:
 		var code: String = CODES[i][1]
 		var shade := Color(int(code[0]) / 9.0, int(code[1]) / 9.0, int(code[2]) / 9.0)
 		_button(counter, Vector3(-1.4 + i * 0.56, 1.1, 0), "%s\n%s" % CODES[i], shade.darkened(0.25), "colour", code, 0.5)
-	_text("PULL A TAG DOWN\nWITH GRIP TO BUY\nCOINS: win rounds and tag", Vector3(mid, 2.9, -7.5), build_root, 0.0035)
+	_text("PULL A TAG DOWN\nWITH GRIP TO BUY\nCOINS: 100 free every day", Vector3(mid, 2.9, -7.5), build_root, 0.0035)
 
 func _in_store() -> bool:
 	var p := player.global_position
@@ -1454,7 +1486,7 @@ func _build_wardrobe(pos: Vector3, turn: float) -> void:
 	stand_coins = _text("", Vector3(0.14, 1.88, -0.05), stand, 0.0024)
 	stand_tabs.clear()
 	for i in CATEGORIES.size():
-		_button(stand, Vector3(-0.57 + i * 0.38, 1.74, 0), CATEGORIES[i][0], Color(0.3, 0.25, 0.5), "stab", i, 0.36)
+		_button(stand, Vector3(-0.62 + i * 0.31, 1.74, 0), CATEGORIES[i][0], Color(0.3, 0.25, 0.5), "stab", i, 0.3)
 		stand_tabs.append(buttons.back())
 	_button(stand, Vector3(0.66, 1.88, 0), "DEV", Color(0.85, 0.65, 0.1), "devroom", null, 0.2)
 	stand_dev = buttons.back()
@@ -1500,7 +1532,7 @@ func _build_wardrobe(pos: Vector3, turn: float) -> void:
 func _stand_refresh() -> void:
 	if stand_node == null or stand_cells.is_empty():
 		return
-	stand_coins.text = "COINS: %d" % coins
+	stand_coins.text = "COINS: %s" % _coins_text()
 	stand_dev.node.visible = developer
 	for i in stand_tabs.size():
 		(stand_tabs[i].node as MeshInstance3D).material_override = _material(Color(0.6, 0.45, 0.9) if i == stand_tab else Color(0.3, 0.25, 0.5))
@@ -1632,13 +1664,14 @@ func _build_dev_room() -> void:
 	var glass := BoxMesh.new()
 	glass.size = Vector3(3.5, 1.9, 0.02)
 	tv_screen = _mesh(glass, _flat(Color(0.03, 0.03, 0.08)), Vector3(0, 2.1, -6.33), room)
-	tv_label = _text("TV\n\nType  TV <youtube link>\non the stump PC", Vector3(0, 2.1, -6.31), room, 0.008)
+	tv_label = _text("TV\n\nCOPY A YOUTUBE LINK\nit loads here by itself\n(or press PASTE)", Vector3(0, 2.1, -6.31), room, 0.008)
 	tv_label.outline_size = 12
 	_neon(Vector3(0, 3.2, -6.4), Vector3(3.9, 0.06, 0.04), Color(0.2, 0.9, 1.0))
 	_neon(Vector3(0, 1.0, -6.4), Vector3(3.9, 0.06, 0.04), Color(1.0, 0.2, 0.6))
 	_text("DEV LOUNGE", Vector3(0, 4.0, -6.4), room, 0.012).modulate = Color(1.0, 0.7, 0.9)
 	_button(room, Vector3(-0.6, 0.72, -5.65), "OPEN IN\nBROWSER", Color(0.7, 0.15, 0.15), "tvopen", null, 0.55)
 	_button(room, Vector3(0.1, 0.72, -5.65), "CLEAR", Color(0.3, 0.3, 0.4), "tvclear", null, 0.4)
+	_button(room, Vector3(0.75, 0.72, -5.65), "PASTE\nLINK", Color(0.15, 0.5, 0.25), "tvpaste", null, 0.5)
 	# seating
 	_sofa(Vector3(0, 0, 2.7), 0.0, Color(0.2, 0.35, 0.5))
 	_sofa(Vector3(-4.6, 0, -0.4), -PI / 2.0, Color(0.5, 0.25, 0.3))
@@ -1983,9 +2016,7 @@ func _arcade_update(delta: float) -> void:
 			mole_next = randf_range(0.3, 0.7)
 		mole_label.text = "WHACK-A-MOLE\nSCORE %d   TIME %d" % [mole_score, ceili(maxf(mole_time, 0.0))]
 		if mole_time <= 0.0:
-			var prize := 2 + mole_score
-			coins += prize
-			_say("Whack-a-mole: %d hits, +%d coins!" % [mole_score, prize])
+			_say("Whack-a-mole: %d hits!" % mole_score)
 			mole_label.text = "WHACK-A-MOLE\nLAST SCORE %d\npress START" % mole_score
 			_apply_settings()
 	for k in 6:
@@ -2026,9 +2057,8 @@ func _arcade_update(delta: float) -> void:
 			var flat := Vector2(after.x - hoop_ring.x, after.z - hoop_ring.z).length()
 			if before.y > hoop_ring.y and after.y <= hoop_ring.y and flat < 0.22:
 				hoop_score += 1
-				coins += 2
 				hoop_label.text = "HOOPS: %d" % hoop_score
-				_say("Basket! +2 coins")
+				_say("Basket!")
 				_play("click", node.global_position)
 				_buzz(0, 0.6, 0.1)
 				_buzz(1, 0.6, 0.1)
@@ -2951,8 +2981,59 @@ func _dress(cat: Node3D, items: Array) -> void:
 	gear.name = "Gear"
 	cat.add_child(gear)
 	for title in items:
-		if title in ITEMS or title == "ADMIN":
+		if (title in ITEMS and not title in HANDGEAR) or title == "ADMIN":
 			gear.add_child(_item(title))
+	for side in ["PawL", "PawR"]:
+		var paw := cat.get_node_or_null(side)
+		if paw:
+			_dress_paw(paw, items)
+
+func _dress_paw(paw: Node3D, items: Array) -> void:
+	var old := paw.get_node_or_null("HandGear")
+	if old:
+		paw.remove_child(old)
+		old.queue_free()
+	var gear := Node3D.new()
+	gear.name = "HandGear"
+	paw.add_child(gear)
+	for title in items:
+		if title in HANDGEAR:
+			gear.add_child(_hand_item(title))
+
+# worn on the paws: round shapes, so they sit right whichever way a paw turns
+func _hand_item(title: String) -> Node3D:
+	var root := Node3D.new()
+	match title:
+		"BOXING GLOVES":
+			_ball(0.1, _material(Color(0.85, 0.1, 0.12)), Vector3.ZERO, root)
+			for s in [-1.0, 1.0]:
+				_ball(0.04, _material(Color(0.95, 0.95, 0.95)), Vector3(0, s * 0.09, 0), root)
+		"GOLD PAWS":
+			_ball(0.092, _material(Color(1.0, 0.78, 0.15)), Vector3.ZERO, root)
+			_ball(0.03, _glow(Color(1.0, 0.95, 0.6)), Vector3(0.05, 0.05, 0.05), root)
+		"STAR SPARKS":
+			var tints := [Color(1.0, 0.9, 0.3), Color(0.3, 0.9, 1.0), Color(1.0, 0.4, 0.8)]
+			var axes := [Vector3.RIGHT, Vector3.UP, Vector3.BACK]
+			for k in 3:
+				for s in [-1.0, 1.0]:
+					_ball(0.03, _glow(tints[k]), axes[k] * s * 0.12, root)
+		"ICE MITTS":
+			var ice := StandardMaterial3D.new()
+			ice.albedo_color = Color(0.6, 0.85, 1.0, 0.6)
+			ice.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			_ball(0.098, ice, Vector3.ZERO, root)
+			for k in 4:
+				_ball(0.02, _glow(Color(0.9, 0.97, 1.0)), Vector3(sin(k * 1.6) * 0.1, cos(k * 2.3) * 0.08, cos(k * 1.6) * 0.1), root)
+		"SLIME PAWS":
+			_ball(0.092, _material(Color(0.3, 0.9, 0.3)), Vector3.ZERO, root)
+			for k in 3:
+				_ball(0.025, _material(Color(0.3, 0.9, 0.3)), Vector3(sin(k * 2.1) * 0.06, -0.12 - k * 0.02, cos(k * 2.1) * 0.06), root)
+		"FLAME PAWS":
+			_ball(0.09, _glow(Color(1.0, 0.45, 0.1)), Vector3.ZERO, root)
+			_ball(0.055, _glow(Color(1.0, 0.9, 0.3)), Vector3.ZERO, root)
+			for k in 3:
+				_cone(0.035, 0.0, 0.13, _glow(Color(1.0, 0.6, 0.1)), Vector3(sin(k * 2.1) * 0.05, 0.12, cos(k * 2.1) * 0.05), root)
+	return root
 
 func _critter(material: Material) -> Node3D:
 	var root := Cats.body(material)
@@ -3253,16 +3334,12 @@ func _survivors() -> int:
 
 func _score_tag() -> void:
 	tags_total += 1
-	coins += 3
 	_apply_settings()
 
 func _end_round(words: String) -> void:
 	rounds_played += 1
 	if (words == "SURVIVORS WIN!" and not player_it) or (words == "EVERYONE IS INFECTED!" and player_it):
 		rounds_won += 1
-		coins += 20
-	else:
-		coins += 5
 	_apply_settings()
 	result = words
 	result_time = 6.0
@@ -3726,6 +3803,10 @@ func _on_message(m: Dictionary) -> void:
 			in_round = bool(m.on)
 			var chosen: Array = m.it.map(func(v): return int(v))
 			_set_it(chosen)
+		"gift":
+			coins += clampi(int(m.get("n", 0)), 0, 1000)
+			_say("%s gifted you %d coins!" % [str(m.get("from", "A developer")), int(m.get("n", 0))])
+			_apply_settings()
 		"voice":
 			_hear(int(m.get("id", 0)), str(m.get("d", "")))
 		"reported":
@@ -3863,6 +3944,18 @@ func _mod_tab(t: int) -> void:
 		mod_pages[i].visible = i == t
 
 # the 11 character id inside any kind of youtube link
+# whatever YouTube link is on the clipboard goes straight onto the TV
+func _tv_paste(force := false) -> void:
+	var clip := DisplayServer.clipboard_get().strip_edges()
+	if clip == "" or (clip == tv_clip and not force):
+		return
+	tv_clip = clip
+	var id := _video_id(clip)
+	if id != "" and (id != tv_id or force):
+		_load_tv(id)
+	elif id == "" and force:
+		_say("Copy a YouTube link first, then press PASTE.")
+
 func _video_id(text: String) -> String:
 	var pattern := RegEx.new()
 	pattern.compile("(?:v=|youtu\\.be/|shorts/|embed/|live/)([A-Za-z0-9_-]{11})")
@@ -4232,8 +4325,11 @@ func _build_roster(at: Vector3) -> void:
 		who.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		_button(board, Vector3(0.5, y, 0.0), "MUTE", Color(0.25, 0.3, 0.5), "rmute", k, 0.36)
 		var mute: Node3D = buttons.back().node
+		var report: Node3D
 		_button(board, Vector3(0.88, y, 0.0), "REPORT", Color(0.55, 0.15, 0.15), "rreport", k, 0.36)
-		roster_rows.append({"swatch": swatch, "name": who, "mute": mute, "report": buttons.back().node})
+		report = buttons.back().node
+		_button(board, Vector3(0.16, y, 0.0), "GIFT", Color(0.8, 0.6, 0.1), "rgift", k, 0.3)
+		roster_rows.append({"swatch": swatch, "name": who, "mute": mute, "report": report, "gift": buttons.back().node})
 	_roster()
 
 func _remote_colour(id: int) -> Color:
@@ -4255,6 +4351,7 @@ func _roster() -> void:
 		row.name.visible = shown
 		row.mute.visible = shown and k > 0
 		row.report.visible = shown and k > 0
+		row.gift.visible = shown and k > 0 and developer
 		if not shown:
 			continue
 		if k == 0:
@@ -4286,6 +4383,12 @@ func _report_id(id: int) -> void:
 		net.send({"t": "report", "id": id})
 	_say("Reported %s." % str(remotes[id].data.get("name", "PLAYER")))
 	_roster()
+
+func _gift_id(id: int) -> void:
+	if not developer or not online or not remotes.has(id):
+		return
+	net.send({"t": "gift", "id": id, "n": 100})
+	_say("Gifted 100 coins to %s." % str(remotes[id].data.get("name", "PLAYER")))
 
 func _find_remote(words: String) -> int:
 	for id in remotes:
@@ -4393,7 +4496,18 @@ func _hear(id: int, data: String) -> void:
 	speaking[id] = 0.5
 
 func _check_mods() -> void:
+	if daily_note:
+		daily_note = false
+		_say("Daily reward: +100 coins!")
+	if hands.size() == 2 and not hands_dressed:
+		hands_dressed = true
+		for h in hands:
+			_dress_paw(h, worn)
 	if _in_dev_room():
+		tv_poll -= get_physics_process_delta_time()
+		if tv_poll <= 0.0:
+			tv_poll = 1.0
+			_tv_paste()
 		_update_foods(get_physics_process_delta_time())
 	_board(get_physics_process_delta_time())
 	_check_stand_sliders()

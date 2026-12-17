@@ -40,6 +40,8 @@ server.stdout.once('data', async () => {
   b.send({ t: 'kick', id: welcome.peers[0].id });          // not a moderator: ignored
   a.send({ t: 'modkey', key: 'secretkey123' });
   assert.equal((await a.next('mod')).ok, true);
+  a.send({ t: 'gift', id: joined.peer.id, n: 100 });
+  assert.equal((await b.next('gift')).n, 100);
   a.send({ t: 'ban', id: joined.peer.id });
   assert.equal((await b.next('bye')).reason, 'You were banned.');
   const again = await client();

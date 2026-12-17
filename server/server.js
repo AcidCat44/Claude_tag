@@ -108,6 +108,11 @@ function handle(c, m) {
   } else if (m.t === 'board') {
     const top = [...board.values()].sort((x, y) => y.tags - x.tags).slice(0, 8).map(e => [e.name, e.tags]);
     send(c.socket, { t: 'board', top });
+  } else if (m.t === 'gift' && c.mod) {
+    const target = others(c).find(o => o.id === m.id);
+    const n = Math.floor(Number(m.n));
+    if (!target || !(n > 0) || n > 1000) return;
+    send(target.socket, { t: 'gift', n, from: c.name });
   } else if ((m.t === 'kick' || m.t === 'ban') && c.mod) {
     const target = others(c).find(o => o.id === m.id);
     if (!target) return;
