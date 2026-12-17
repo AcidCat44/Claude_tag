@@ -1,11 +1,13 @@
 services:
   - type: web
     name: claude-tag-server
-    runtime: node
+    runtime: docker
     plan: free
-    rootDir: server
-    buildCommand: npm install
-    startCommand: npm start
+    dockerfilePath: ./server/Dockerfile
+    dockerContext: .
     envVars:
       - key: MOD_KEY
+        sync: false
+      # optional: a YouTube cookies.txt, if YouTube refuses the server with "confirm you're not a bot"
+      - key: YT_COOKIES
         sync: false

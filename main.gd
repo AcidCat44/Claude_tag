@@ -133,6 +133,14 @@ var tv_status: Label3D
 var tv_speed_at := 2
 var tv_extra := 0.0
 var tv_cycle := 0.0
+var tv_online := ""          # id of the video the server is showing to the whole room
+var tv_loaded := ""          # id of the video file the player has open
+var tv_sync_pos := 0.0
+var tv_sync_at := 0
+var tv_sync_paused := true
+var tv_sync_speed := 1.0
+var tv_download: HTTPRequest
+var tv_wait := ""            # what the screen says while the server works
 const TV_SPEEDS := [0.25, 0.5, 1.0, 1.5, 2.0, 3.0]
 var portals: Array = []
 var portal_cool := 0.0
@@ -651,24 +659,42 @@ func _press(action: String, value: Variant) -> void:
 		"tvpaste":
 			_tv_paste(true)
 		"tvplay":
-			_tv_play()
+			if tv_online != "":
+				net.send({"t": "tvctl", "a": "play"})
+			else:
+				_tv_play()
 		"tvpause":
-			if tv_player.stream != null:
+			if tv_online != "":
+				net.send({"t": "tvctl", "a": "pause"})
+			elif tv_player.stream != null:
 				tv_player.paused = true
 				_tv_status()
 		"tvfast":
 			tv_speed_at = mini(tv_speed_at + 1, TV_SPEEDS.size() - 1)
+			if tv_online != "":
+				net.send({"t": "tvctl", "a": "speed", "v": TV_SPEEDS[tv_speed_at]})
 			_tv_status()
 		"tvslow":
 			tv_speed_at = maxi(tv_speed_at - 1, 0)
+			if tv_online != "":
+				net.send({"t": "tvctl", "a": "speed", "v": TV_SPEEDS[tv_speed_at]})
 			_tv_status()
 		"tvnext":
-			if not tv_clips.is_empty():
+			if tv_online != "":
+				net.send({"t": "tvctl", "a": "seek", "v": _tv_target() + 30.0})
+			elif not tv_clips.is_empty():
 				_tv_load(tv_at + 1)
 		"tvprev":
-			if not tv_clips.is_empty():
+			if tv_online != "":
+				net.send({"t": "tvctl", "a": "seek", "v": 0.0})
+			elif not tv_clips.is_empty():
 				_tv_load(tv_at - 1)
 		"tvclear":
+			if tv_online != "":
+				net.send({"t": "tvctl", "a": "clear"})
+			tv_online = ""
+			tv_loaded = ""
+			tv_wait = ""
 			tv_player.stop()
 			tv_player.stream = null
 			tv_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -3883,6 +3909,7 @@ func _on_message(m: Dictionary) -> void:
 			host_id = int(m.host)
 			for peer in m.peers:
 				_add_remote(peer)
+			net.send({"t": "tvsync"})
 			_apply_settings()
 		"join":
 			_add_remote(m.peer)
@@ -3897,6 +3924,8 @@ func _on_message(m: Dictionary) -> void:
 			in_round = bool(m.on)
 			var chosen: Array = m.it.map(func(v): return int(v))
 			_set_it(chosen)
+		"tv":
+			_tv_remote(m)
 		"gift":
 			coins += clampi(int(m.get("n", 0)), 0, 1000)
 			_say("%s gifted you %d coins!" % [str(m.get("from", "A developer")), int(m.get("n", 0))])
@@ -4120,7 +4149,10 @@ func _tv_play() -> void:
 func _tv_status() -> void:
 	if tv_status == null:
 		return
-	if tv_clips.is_empty():
+	if tv_online != "":
+		var how := "PAUSED" if tv_sync_paused else "PLAYING"
+		tv_status.text = "ONLINE: shared with the room\n%s  %sx" % [how, str(tv_sync_speed)] if tv_loaded == tv_online else "ONLINE\n" + tv_wait
+	elif tv_clips.is_empty():
 		tv_status.text = "NO CLIPS FOUND"
 	elif tv_player.stream == null:
 		tv_status.text = "%d clips ready\npress PLAY" % tv_clips.size()
@@ -4129,6 +4161,14 @@ func _tv_status() -> void:
 
 # faster: run the decoder extra times each frame. slower: play in short bursts
 func _tv_tick(delta: float) -> void:
+	if tv_download != null:
+		var total := tv_download.get_body_size()
+		tv_wait = "DOWNLOADING %d%%" % int(100.0 * tv_download.get_downloaded_bytes() / total) if total > 0 else "DOWNLOADING..."
+		tv_label.text = tv_wait
+		_tv_status()
+	if tv_online != "" and tv_loaded == tv_online:
+		_tv_follow()
+		return
 	if tv_player == null or tv_player.stream == null or tv_player.paused or not tv_player.is_playing():
 		return
 	var rate: float = TV_SPEEDS[tv_speed_at]
@@ -4145,13 +4185,130 @@ func _tv_tick(delta: float) -> void:
 	else:
 		tv_player.set_process_internal(true)
 
+# where the server says the video should be right now
+func _tv_target() -> float:
+	if tv_sync_paused:
+		return tv_sync_pos
+	return tv_sync_pos + (Time.get_ticks_msec() - tv_sync_at) / 1000.0 * tv_sync_speed
+
+# the server decides the position; seeking is not possible in Theora, so catch up by running the
+# decoder extra times and wait by holding it still, restart if far ahead
+func _tv_follow() -> void:
+	if tv_player.paused != tv_sync_paused:
+		tv_player.paused = tv_sync_paused
+		_tv_status()
+	if tv_sync_paused:
+		return
+	if not tv_player.is_playing():
+		tv_player.play()
+	var diff := _tv_target() - tv_player.stream_position
+	if diff < -2.0:
+		tv_player.stop()
+		tv_player.play()
+		return
+	var quiet := absf(diff) > 0.35
+	tv_player.volume_db = -80.0 if quiet else -6.0
+	if diff > 0.35:
+		tv_extra += clampf(diff * 4.0, 1.0, 6.0)
+		while tv_extra >= 1.0:
+			tv_extra -= 1.0
+			tv_player.notification(Node.NOTIFICATION_INTERNAL_PROCESS)
+		tv_player.set_process_internal(true)
+	else:
+		tv_player.set_process_internal(diff > -0.35)
+
+func _tv_base() -> String:
+	return server_url.replace("wss://", "https://").replace("ws://", "http://").trim_suffix("/")
+
+func _tv_remote(m: Dictionary) -> void:
+	var status := str(m.get("status", ""))
+	if status == "none":
+		tv_online = ""
+		tv_loaded = ""
+		tv_player.stop()
+		tv_player.stream = null
+		tv_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		tv_screen.material_override = _flat(Color(0.03, 0.03, 0.08))
+		tv_label.text = "TV\n\nCOPY A YOUTUBE LINK\nit loads here by itself\n(or press PASTE)"
+		_tv_status()
+		return
+	var id := str(m.get("id", ""))
+	if status == "error":
+		tv_wait = "FAILED: " + str(m.get("error", "unknown"))
+		tv_label.text = tv_wait
+		tv_label.position = Vector3(0, 2.1, -6.31)
+		_say("TV: " + tv_wait)
+		_tv_status()
+		return
+	tv_online = id
+	if status == "loading":
+		tv_loaded = ""
+		tv_player.stop()
+		tv_player.stream = null
+		tv_wait = "THE SERVER IS DOWNLOADING\nTHE VIDEO..."
+		tv_label.text = tv_wait
+		tv_label.position = Vector3(0, 2.1, -6.31)
+		tv_screen.material_override = _flat(Color(0.03, 0.03, 0.08))
+		_tv_status()
+		return
+	tv_sync_pos = float(m.get("pos", 0.0))
+	tv_sync_at = Time.get_ticks_msec()
+	tv_sync_paused = bool(m.get("paused", false))
+	tv_sync_speed = float(m.get("speed", 1.0))
+	if tv_loaded == id:
+		_tv_status()
+		return
+	var file := "user://tvcache/%s.ogv" % id
+	DirAccess.make_dir_recursive_absolute("user://tvcache")
+	if FileAccess.file_exists(file) and tv_download == null:
+		_tv_open_cached(id, file)
+		return
+	if tv_download != null:
+		tv_download.queue_free()
+	tv_download = HTTPRequest.new()
+	tv_download.download_file = file + ".part"
+	add_child(tv_download)
+	tv_download.request_completed.connect(func(result, code, _h, _b):
+		tv_download.queue_free()
+		tv_download = null
+		if result == HTTPRequest.RESULT_SUCCESS and code == 200 and tv_online == id:
+			DirAccess.rename_absolute(file + ".part", file)
+			_tv_open_cached(id, file)
+		else:
+			tv_wait = "DOWNLOAD FAILED"
+			tv_label.text = tv_wait
+			_say("TV: the download failed.")
+	)
+	tv_download.request(_tv_base() + str(m.get("url", "")))
+
+func _tv_open_cached(id: String, file: String) -> void:
+	var stream := VideoStreamTheora.new()
+	stream.file = file
+	tv_player.loop = false
+	tv_player.stream = stream
+	tv_player.paused = tv_sync_paused
+	tv_player.play()
+	tv_loaded = id
+	tv_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var screen := StandardMaterial3D.new()
+	screen.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	screen.albedo_texture = tv_view.get_texture()
+	tv_screen.material_override = screen
+	tv_label.text = ""
+	_tv_status()
+
 func _tv_paste(force := false) -> void:
 	var clip := DisplayServer.clipboard_get().strip_edges()
 	if clip == "" or (clip == tv_clip and not force):
 		return
 	tv_clip = clip
 	var id := _video_id(clip)
-	if id != "" and (id != tv_id or force):
+	if id != "" and online and moderator:
+		if id != tv_online or force:
+			net.send({"t": "tvlink", "link": clip})
+			tv_wait = "SENDING THE LINK TO THE SERVER..."
+			_tv_status()
+	elif id != "" and (id != tv_id or force):
 		_load_tv(id)
 	elif id == "" and force:
 		_say("Copy a YouTube link first, then press PASTE.")

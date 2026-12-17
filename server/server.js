@@ -1,6 +1,10 @@
 // Claude Tag server: groups players into rooms and passes their movements along.
 // No packages needed. Set MOD_KEY to a long secret to allow kicking and banning.
 const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
 const crypto = require('crypto');
 
 const PORT = process.env.PORT || 8765;
@@ -108,6 +112,13 @@ function handle(c, m) {
   } else if (m.t === 'board') {
     const top = [...board.values()].sort((x, y) => y.tags - x.tags).slice(0, 8).map(e => [e.name, e.tags]);
     send(c.socket, { t: 'board', top });
+  } else if (m.t === 'tvlink' && c.mod) {
+    tvLink(c, m.link);
+  } else if (m.t === 'tvctl' && c.mod) {
+    tvControl(c, m);
+  } else if (m.t === 'tvsync') {
+    const s = tvs.get(c.room);
+    send(c.socket, s ? tvView(s) : { t: 'tv', status: 'none' });
   } else if (m.t === 'gift' && c.mod) {
     const target = others(c).find(o => o.id === m.id);
     const n = Math.floor(Number(m.n));
@@ -121,7 +132,109 @@ function handle(c, m) {
   }
 }
 
-const server = http.createServer((req, res) => res.end('Claude Tag server is running.\n'));
+// ---- the TV: the server downloads a YouTube video, converts it to a small .ogv and every player in
+// the room watches the same copy from the same moment. Needs yt-dlp and ffmpeg (see Dockerfile).
+const TV_DIR = process.env.TV_DIR || path.join(os.tmpdir(), 'claude-tag-tv');
+const YTDLP = process.env.YTDLP || 'yt-dlp', FFMPEG = process.env.FFMPEG || 'ffmpeg';
+const MAX_SECONDS = Number(process.env.TV_MAX_SECONDS || 900);
+fs.mkdirSync(TV_DIR, { recursive: true });
+const tvs = new Map();            // room -> { id, title, status, pos, at, paused, speed }
+const finished = new Map();       // video id -> title
+let converting = false;
+const queue = [];
+
+const tvNow = s => s.paused ? s.pos : s.pos + (Date.now() - s.at) / 1000 * s.speed;
+const tvView = s => ({ t: 'tv', status: s.status, id: s.id, title: s.title, url: '/tv/' + s.id + '.ogv',
+  pos: Math.max(0, tvNow(s)), paused: s.paused, speed: s.speed, error: s.error || '' });
+function tvShare(room) {
+  const s = tvs.get(room);
+  if (s && rooms.has(room)) for (const o of rooms.get(room)) send(o.socket, tvView(s));
+}
+
+function run(cmd, args, ms) {
+  return new Promise((ok, fail) => {
+    const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let err = '';
+    p.stderr.on('data', d => err = (err + d).slice(-600));
+    p.stdout.on('data', () => {});
+    const timer = setTimeout(() => { p.kill('SIGKILL'); fail(new Error('timed out')); }, ms);
+    p.on('error', e => { clearTimeout(timer); fail(new Error(cmd + ' is not installed')); });
+    p.on('close', code => { clearTimeout(timer); code === 0 ? ok() : fail(new Error(err.split('\n').filter(Boolean).pop() || 'failed')); });
+  });
+}
+
+async function convert(id) {
+  const out = path.join(TV_DIR, id + '.ogv');
+  if (fs.existsSync(out)) return;
+  for (const f of fs.readdirSync(TV_DIR)) if (f.startsWith(id + '.src')) fs.unlinkSync(path.join(TV_DIR, f));
+  const args = ['-f', 'worst[height>=240]/worst', '--no-playlist', '--max-filesize', '200M',
+    '--match-filter', 'duration<=' + MAX_SECONDS, '--no-progress', '-o', path.join(TV_DIR, id + '.src.%(ext)s')];
+  if (process.env.YT_COOKIES) { const f = path.join(TV_DIR, 'cookies.txt'); fs.writeFileSync(f, process.env.YT_COOKIES); args.push('--cookies', f); }
+  await run(YTDLP, [...args, 'https://www.youtube.com/watch?v=' + id], 240000);
+  const src = fs.readdirSync(TV_DIR).find(f => f.startsWith(id + '.src'));
+  if (!src) throw new Error('video too long or not allowed');
+  await run(FFMPEG, ['-y', '-i', path.join(TV_DIR, src), '-vf', 'scale=480:-2,fps=15', '-c:v', 'libtheora', '-q:v', '4',
+    '-c:a', 'libvorbis', '-q:a', '2', '-ac', '1', '-ar', '32000', out + '.part.ogv'], 420000);
+  fs.renameSync(out + '.part.ogv', out);
+  fs.unlinkSync(path.join(TV_DIR, src));
+  // keep the disk small: only the 6 newest videos stay
+  const files = fs.readdirSync(TV_DIR).filter(f => f.endsWith('.ogv')).map(f => [f, fs.statSync(path.join(TV_DIR, f)).mtimeMs]).sort((a, b) => b[1] - a[1]);
+  for (const [f] of files.slice(6)) fs.unlinkSync(path.join(TV_DIR, f));
+}
+
+async function pump() {
+  if (converting) return;
+  converting = true;
+  while (queue.length) {
+    const { room, id } = queue.shift();
+    const s = tvs.get(room);
+    if (!s || s.id !== id) continue;
+    try {
+      await convert(id);
+      s.status = 'ready'; s.pos = 0; s.at = Date.now(); s.paused = false; s.speed = 1;
+    } catch (e) {
+      console.log('tv failed: ' + e.message);
+      s.status = 'error'; s.error = String(e.message).replace(/[^\w .,:'-]/g, '').slice(0, 120);
+    }
+    tvShare(room);
+  }
+  converting = false;
+}
+
+function tvLink(c, text) {
+  const found = /(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/.exec(String(text)) || /^([A-Za-z0-9_-]{11})$/.exec(String(text));
+  if (!found) return send(c.socket, { t: 'tv', status: 'error', id: '', error: 'That is not a YouTube link.' });
+  const id = found[1];
+  const s = { id, title: '', status: 'loading', pos: 0, at: Date.now(), paused: true, speed: 1 };
+  tvs.set(c.room, s);
+  tvShare(c.room);
+  queue.push({ room: c.room, id });
+  pump();
+}
+
+function tvControl(c, m) {
+  const s = tvs.get(c.room);
+  if (!s || s.status !== 'ready') return;
+  const here = tvNow(s);
+  if (m.a === 'play') { s.pos = here; s.at = Date.now(); s.paused = false; }
+  else if (m.a === 'pause') { s.pos = here; s.at = Date.now(); s.paused = true; }
+  else if (m.a === 'speed' && Number.isFinite(Number(m.v))) { s.pos = here; s.at = Date.now(); s.speed = Math.min(3, Math.max(0.25, Number(m.v))); }
+  else if (m.a === 'seek' && Number.isFinite(Number(m.v))) { s.pos = Math.max(0, Number(m.v)); s.at = Date.now(); }
+  else if (m.a === 'clear') { tvs.delete(c.room); for (const o of rooms.get(c.room)) send(o.socket, { t: 'tv', status: 'none' }); return; }
+  else return;
+  tvShare(c.room);
+}
+
+const server = http.createServer((req, res) => {
+  const file = /^\/tv\/([A-Za-z0-9_-]{11})\.ogv$/.exec(req.url || '');
+  if (file) {
+    const p = path.join(TV_DIR, file[1] + '.ogv');
+    if (!fs.existsSync(p)) { res.writeHead(404); return res.end('no such video'); }
+    res.writeHead(200, { 'Content-Type': 'video/ogg', 'Content-Length': fs.statSync(p).size, 'Access-Control-Allow-Origin': '*' });
+    return fs.createReadStream(p).pipe(res);
+  }
+  res.end('Claude Tag server is running.\n');
+});
 
 server.on('upgrade', (req, socket) => {
   const key = req.headers['sec-websocket-key'];

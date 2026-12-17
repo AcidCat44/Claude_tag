@@ -420,6 +420,24 @@ func run() -> void:
 	expect(not game.tv_player.paused, "PLAY resumes")
 	game._press("tvnext", null)
 	expect(game.tv_at == 1, "NEXT CLIP changes the clip")
+	# the server-side TV: the room's shared position is followed, by catching up
+	DirAccess.make_dir_recursive_absolute("user://tvcache")
+	DirAccess.copy_absolute("res://tv/Colour_Bars.ogv", "user://tvcache/TESTTESTTES.ogv")
+	game._tv_remote({"status": "loading", "id": "TESTTESTTES"})
+	expect(game.tv_online == "TESTTESTTES" and game.tv_player.stream == null, "TV waits while the server downloads")
+	game._tv_remote({"status": "ready", "id": "TESTTESTTES", "url": "", "pos": 6.0, "paused": false, "speed": 1.0})
+	expect(game.tv_loaded == "TESTTESTTES", "TV opens the downloaded video")
+	for i in 150:
+		game._tv_tick(0.016)
+		await ticks(1)
+	var shared: float = game.tv_player.stream_position
+	print("TV shared position %.2f (target %.2f)" % [shared, game._tv_target()])
+	expect(absf(shared - game._tv_target()) < 1.5, "TV catches up to the room's position")
+	game._tv_remote({"status": "ready", "id": "TESTTESTTES", "url": "", "pos": shared, "paused": true, "speed": 1.0})
+	game._tv_tick(0.016)
+	expect(game.tv_player.paused, "server PAUSE pauses the TV")
+	game._tv_remote({"status": "none"})
+	expect(game.tv_online == "" and game.tv_player.stream == null, "server CLEAR empties the TV")
 	game._press("tvclear", null)
 	# the fridge and food
 	game._press("fridge", null)

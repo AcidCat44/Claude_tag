@@ -47,3 +47,10 @@ Put your 6-character player code (shown on the stump PC, ROOM page) on its own l
 ## TV clips
 The dev-room TV remote plays local `.ogv` (Theora) clips. YouTube cannot play inside the game. Convert a video with
 `ffmpeg -i in.mp4 -c:v libtheora -q:v 5 -c:a libvorbis tv/clip.ogv`, list it in `tv/index.txt`, or drop it in `Movies/ClaudeTag` on the headset.
+
+## TV: YouTube videos (like VRChat)
+Developers in the dev room can paste a YouTube link. The **server** downloads the video with `yt-dlp`, converts it with `ffmpeg`
+(480p, max 15 minutes) and every player in the lobby watches it in sync; PLAY / PAUSE / SPEED / skip are shared too.
+This needs the Docker version of the server (`render.yaml` + `server/Dockerfile`). On Render: create the service again from the
+Blueprint (or switch its runtime to Docker with Dockerfile `./server/Dockerfile` and context `.`), keep `MOD_KEY`.
+YouTube sometimes blocks servers ("confirm you're not a bot"). Fix: export your YouTube cookies as `cookies.txt` and paste its text in the `YT_COOKIES` env var.
