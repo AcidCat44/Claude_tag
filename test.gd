@@ -365,11 +365,12 @@ func run() -> void:
 	game.hands[0].visible = true
 	game.hands[0].global_position = apple.node.global_position
 	game.grips = [1.0, 0.0]
+	var eaten_dev: int = game.foods_eaten
 	game._update_foods(0.016)
 	expect(apple.held == 0, "grip grabs food")
 	game.hands[0].global_position = game.camera.global_position + Vector3(0, -0.1, -0.15)
 	game._update_foods(0.016)
-	expect(game.foods_eaten == 1 and apple.home_now, "food at your mouth gets eaten")
+	expect(game.foods_eaten == eaten_dev + 1 and apple.home_now, "food at your mouth gets eaten")
 	game.hands[0].global_position = apple.node.global_position
 	game._update_foods(0.016)
 	game.hands[0].global_position = game.dev_room.to_global(Vector3(0, 1.5, -1.0))
