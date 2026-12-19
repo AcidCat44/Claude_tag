@@ -271,6 +271,17 @@ var wing_g := false
 var wing_t := false
 var wing_prev := "off"
 const WING_BONES := 6
+const CAM_MODES := ["HANDHELD", "SELFIE", "THIRD PERSON", "FIRST PERSON", "FIXED"]
+var cam_on := false
+var cam_node: Node3D
+var cam_view: SubViewport
+var cam_eye: Camera3D
+var cam_head: Node3D
+var cam_label: Label3D
+var cam_held := -1
+var cam_mode := 1
+var cam_trig := false
+var cam_yaw := 0.0
 # wings
 var wings_on := false
 var wings_root: Node3D
@@ -2409,6 +2420,7 @@ func _build_stump() -> void:
 	_build_school()
 	_build_skylands()
 	_build_wings()
+	_build_camera()
 
 func _screen_label(pos: Vector3, parent: Node, size: float, ink := Color.WHITE) -> Label3D:
 	var label := _text("", pos, parent, size)
@@ -2788,6 +2800,7 @@ func _physics_process(delta: float) -> void:
 		_check_buttons()
 		_check_mouse()
 	_wings_frame(delta)
+	_camera_frame(delta)
 	_lab_frame(delta)
 	_change_area()
 	_sync_bots()
@@ -4175,7 +4188,7 @@ func _build_mod_menu() -> void:
 		[["FLY", "fly"], ["SPEED", "speed"], ["LOW GRAVITY", "gravity"], ["LONG ARMS", "arms"], ["JUMP BOOST", "jump"], ["SWIM FAST", "swimfast"], ["WINGS", "wings"]],
 		[["KICK GUN", "kick"], ["BAN GUN", "ban"], ["NO GUN", "nogun"], ["TAG ME", "tagme"], ["UNTAG ME", "untag"], ["ALL CATS", "cats"]],
 		[["GO FOREST", "forest"], ["GO MALL", "city"], ["GO PARK", "beach"], ["DEV ROOM", "room"], ["GO GAZEBO", "gazebo"], ["GO POOL", "pool"], ["GO SCHOOL", "school"], ["GO SKY", "sky"]],
-		[["RAINBOW", "rainbow"], ["BOTS +5", "bots"], ["CLEAR BOTS", "nobots"], ["FREEZE BOTS", "freeze"]]]
+		[["RAINBOW", "rainbow"], ["BOTS +5", "bots"], ["CLEAR BOTS", "nobots"], ["FREEZE BOTS", "freeze"], ["CAMERA", "camera"]]]
 	for t in tabs.size():
 		_button(mod_menu, Vector3(-0.54 + t * 0.36, 0.62, 0), tabs[t], Color(0.35, 0.2, 0.55), "modtab", t, 0.33)
 		var page := Node3D.new()
@@ -4504,11 +4517,11 @@ func _toggle_mods() -> void:
 func _mod_text() -> void:
 	var flags := PackedStringArray()
 	for pair in [["fly", fly], ["speed", super_speed], ["low-g", low_gravity], ["arms", arm_length > ARM_LENGTH],
-			["jump", jump_boost], ["wings", wings_on], ["rainbow", rainbow], ["frozen", bots_frozen], ["swim", swim_fast]]:
+			["jump", jump_boost], ["wings", wings_on], ["camera", cam_on], ["rainbow", rainbow], ["frozen", bots_frozen], ["swim", swim_fast]]:
 		if pair[1]:
 			flags.append(pair[0])
 	var on := {"fly": fly, "speed": super_speed, "gravity": low_gravity, "arms": arm_length > ARM_LENGTH, "jump": jump_boost,
-		"rainbow": rainbow, "freeze": bots_frozen, "swimfast": swim_fast, "wings": wings_on, "kick": gun == "kick", "ban": gun == "ban", "nogun": gun == ""}
+		"rainbow": rainbow, "freeze": bots_frozen, "swimfast": swim_fast, "wings": wings_on, "camera": cam_on, "kick": gun == "kick", "ban": gun == "ban", "nogun": gun == ""}
 	for key in on:
 		mod_buttons[key][0].material_override = _material(Color(0.1, 0.65, 0.25) if on[key] else mod_buttons[key][1])
 	mod_status.text = "MOD MENU (Y to close)   on: %s\ngun: %s (trigger to shoot)" % [", ".join(flags) if not flags.is_empty() else "nothing", gun.to_upper() if gun else "none"]
@@ -4550,6 +4563,7 @@ func _mod(what: String) -> void:
 		"wings":
 			wings_on = not wings_on
 			wings_root.visible = wings_on
+		"camera": _toggle_camera()
 		"close": mod_menu.visible = false
 	_mod_text()
 
@@ -5605,7 +5619,7 @@ func _wing_mode_now() -> String:
 	var g := 0.0
 	var t := 0.0
 	for i in 2:
-		if hands[i].visible:
+		if hands[i].visible and i != cam_held:
 			g = maxf(g, grips[i])
 			t = maxf(t, trigger[i])
 	wing_g = g > (0.35 if wing_g else 0.6)
@@ -5821,6 +5835,132 @@ func _glide(delta: float) -> void:
 	v = v.limit_length(24.0)
 	v.y = clampf(v.y, -30.0, 14.0)
 	player.velocity = v
+
+# ---------- A LIV-STYLE CAMERA: a handheld camera with a live screen, works in every map ----------
+# Grab it with grip, pull the trigger while holding it to change the view:
+#   HANDHELD (what the lens sees), SELFIE, THIRD PERSON, FIRST PERSON (smoothed), FIXED (stays put)
+# The head you see in selfie and third person is drawn only for the camera, never in your own view.
+
+func _layers(node: Node, bits: int) -> void:
+	if node is VisualInstance3D:
+		(node as VisualInstance3D).layers = bits
+	for c in node.get_children():
+		_layers(c, bits)
+
+func _build_camera() -> void:
+	cam_view = SubViewport.new()
+	cam_view.size = Vector2i(576, 324)
+	cam_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(cam_view)
+	cam_eye = Camera3D.new()
+	cam_eye.fov = 80.0
+	cam_eye.cull_mask = 3
+	cam_view.add_child(cam_eye)
+	cam_node = Node3D.new()
+	cam_node.visible = false
+	add_child(cam_node)
+	var dark := _material(Color(0.12, 0.12, 0.14))
+	var body_box := BoxMesh.new()
+	body_box.size = Vector3(0.3, 0.18, 0.1)
+	_mesh(body_box, dark, Vector3.ZERO, cam_node)
+	var barrel := CylinderMesh.new()
+	barrel.top_radius = 0.05
+	barrel.bottom_radius = 0.058
+	barrel.height = 0.08
+	var lens := _mesh(barrel, dark, Vector3(0, 0, -0.085), cam_node)
+	lens.rotation.x = PI / 2.0
+	_ball(0.04, _material(Color(0.2, 0.35, 0.6)), Vector3(0, 0, -0.125), cam_node)
+	_ball(0.012, _glow(Color(1.0, 0.1, 0.1)), Vector3(0.12, 0.07, -0.05), cam_node)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.28, 0.158)
+	var glass := StandardMaterial3D.new()
+	glass.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glass.albedo_texture = cam_view.get_texture()
+	_mesh(quad, glass, Vector3(0, 0, 0.0505), cam_node)
+	cam_label = _text("", Vector3(0, 0.15, 0.0), cam_node, 0.0016)
+	_layers(cam_node, 4)
+	camera.cull_mask = 0xFFFFF & ~2
+	# the head the camera sees you with
+	cam_head = Node3D.new()
+	cam_head.visible = false
+	add_child(cam_head)
+	_ball(0.17, _material(Color(1.0, 0.55, 0.1)), Vector3.ZERO, cam_head)
+	for side in [-1.0, 1.0]:
+		_ball(0.03, _material(Color(0.05, 0.05, 0.05)), Vector3(side * 0.07, 0.03, -0.15), cam_head)
+		var ear := _ball(0.06, _material(Color(1.0, 0.55, 0.1)), Vector3(side * 0.11, 0.15, 0.0), cam_head)
+		ear.scale = Vector3(0.7, 1.2, 0.5)
+	_layers(cam_head, 2)
+
+func _toggle_camera() -> void:
+	cam_on = not cam_on
+	cam_node.visible = cam_on
+	cam_head.visible = cam_on and cam_mode != 3
+	cam_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if cam_on else SubViewport.UPDATE_DISABLED
+	cam_held = -1
+	if cam_on:
+		_camera_bring()
+		cam_eye.global_transform = cam_node.global_transform
+
+# the camera floats in front of you, screen towards you
+func _camera_bring() -> void:
+	var ahead := -camera.global_basis.z
+	ahead.y = 0.0
+	ahead = ahead.normalized() if ahead.length() > 0.01 else Vector3.FORWARD
+	cam_node.global_transform = Transform3D(Basis(Vector3.UP, atan2(-ahead.x, -ahead.z)), camera.global_position + ahead * 0.6 + Vector3(0, -0.2, 0))
+
+func _camera_frame(delta: float) -> void:
+	if not cam_on:
+		return
+	var head := camera.global_position
+	var ahead := -camera.global_basis.z
+	ahead.y = 0.0
+	ahead = ahead.normalized() if ahead.length() > 0.01 else Vector3.FORWARD
+	cam_yaw = lerp_angle(cam_yaw, atan2(-ahead.x, -ahead.z), 1.0 - exp(-2.5 * delta))
+	var flat := Vector3(-sin(cam_yaw), 0.0, -cos(cam_yaw))
+	# pick it up with grip, let go and it hangs in the air where it is
+	for i in 2:
+		if not hands[i].visible:
+			if cam_held == i:
+				cam_held = -1
+			continue
+		if cam_held == -1 and grips[i] > 0.6 and hands[i].global_position.distance_to(cam_node.global_position) < 0.25:
+			cam_held = i
+			cam_trig = trigger[i] > 0.6
+			_buzz(i, 0.4, 0.06)
+		elif cam_held == i and grips[i] < 0.4:
+			cam_held = -1
+	if cam_held >= 0:
+		var hand := hands[cam_held]
+		cam_node.global_transform = Transform3D(hand.global_basis.orthonormalized(), hand.global_position + hand.global_basis * Vector3(0, 0.02, -0.1))
+		var pulled := trigger[cam_held] > 0.6
+		if pulled and not cam_trig:
+			cam_mode = (cam_mode + 1) % CAM_MODES.size()
+			cam_head.visible = cam_mode != 3
+			_play("click", cam_node.global_position)
+			_buzz(cam_held, 0.5, 0.08)
+		cam_trig = pulled
+	elif cam_node.global_position.distance_to(head) > 8.0:
+		_camera_bring()     # you walked or teleported away: it follows you
+	var goal := cam_eye.global_transform
+	match cam_mode:
+		0:
+			goal = cam_node.global_transform
+		1:
+			goal = Transform3D(Basis.IDENTITY, head + flat * 1.7 + Vector3(0, 0.15, 0)).looking_at(head, Vector3.UP)
+		2:
+			goal = Transform3D(Basis.IDENTITY, head - flat * 2.2 + Vector3(0, 0.55, 0)).looking_at(head + flat * 2.0, Vector3.UP)
+		3:
+			goal = camera.global_transform
+	var rate: float = [12.0, 14.0, 5.0, 5.0, 1.0][cam_mode]
+	var k := 1.0 - exp(-rate * delta)
+	var cur := cam_eye.global_transform
+	var turned := Quaternion(cur.basis.orthonormalized()).slerp(Quaternion(goal.basis.orthonormalized()), k)
+	cam_eye.global_transform = Transform3D(Basis(turned), cur.origin.lerp(goal.origin, k))
+	cam_head.global_transform = Transform3D(camera.global_basis.orthonormalized(), head)
+	cam_head.visible = cam_mode != 3
+	var words: String = CAM_MODES[cam_mode] + "\ntrigger: switch view"
+	if cam_label.text != words:
+		cam_label.text = words
 
 # ---------- free food and goodies in the mall ----------
 

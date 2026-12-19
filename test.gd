@@ -690,6 +690,30 @@ func run() -> void:
 	expect(s_high > 0.9 and (open_rig.cloak[0] as Node3D).scale.y > 0.8, "wrapped wings rise behind you with feathers draped round the front (%.2f m up)" % s_high)
 	game.wing_force = ""
 	game._mod("wings")
+	# the camera
+	game._teleport(game.SKYLANDS_AT + Vector3(0, 0.75, 3))
+	await ticks(5)
+	game._mod("camera")
+	await ticks(10)
+	expect(game.cam_on and game.cam_node.visible, "the mod menu brings out the camera")
+	var c_head: Vector3 = game.camera.global_position
+	game.cam_mode = 1
+	await ticks(90)
+	var c_eye: Vector3 = game.cam_eye.global_position
+	var c_look: Vector3 = -game.cam_eye.global_basis.z
+	expect(c_eye.distance_to(c_head) > 1.2 and c_look.dot((c_head - c_eye).normalized()) > 0.95, "selfie view looks back at you (%.1f m away)" % c_eye.distance_to(c_head))
+	game.cam_mode = 2
+	await ticks(120)
+	c_eye = game.cam_eye.global_position
+	c_look = -game.cam_eye.global_basis.z
+	var c_fwd: Vector3 = -game.camera.global_basis.z
+	expect((c_eye - c_head).dot(c_fwd) < -1.0 and c_look.dot(c_fwd) > 0.7, "third person view sits behind you")
+	game.cam_mode = 0
+	game.cam_node.global_position = c_head + Vector3(0, 0, -3)
+	await ticks(90)
+	expect(game.cam_eye.global_position.distance_to(game.cam_node.global_position) < 0.3, "handheld view follows the camera in your hand")
+	game._mod("camera")
+	expect(not game.cam_on and not game.cam_node.visible, "the camera puts away")
 	game._teleport(game.SKYLANDS_AT + Vector3(0, -100, 0))
 	await ticks(10)
 	expect(game.camera.global_position.y > -10.0, "falling out of the sky puts you back on the island")
