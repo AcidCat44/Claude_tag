@@ -5240,7 +5240,7 @@ func _build_school() -> void:
 	for line in [[Vector3(26.0, 0.05, 14.0), Vector3(0.1, 0.01, 19.0)], [Vector3(26.0, 0.05, 4.6), Vector3(24.0, 0.01, 0.1)], [Vector3(26.0, 0.05, 23.4), Vector3(24.0, 0.01, 0.1)], [Vector3(14.0, 0.05, 14.0), Vector3(0.1, 0.01, 19.0)], [Vector3(38.0, 0.05, 14.0), Vector3(0.1, 0.01, 19.0)]]:
 		_panel(build_root, line[0], line[1], Color(0.97, 0.97, 0.95))
 	for end in [-1.0, 1.0]:
-		var hx := 26.0 + end * 11.6
+		var hx: float = 26.0 + end * 11.6
 		_trunk(Vector3(hx + end * 0.4, 0, 14.0), 0.08, 3.0, Color(0.3, 0.3, 0.35))
 		_panel(build_root, Vector3(hx, 3.1, 14.0), Vector3(0.06, 1.1, 1.8), Color(0.97, 0.97, 0.97))
 		var rim := TorusMesh.new()

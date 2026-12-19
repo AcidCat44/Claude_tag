@@ -1121,7 +1121,7 @@ func _fill_calendar() -> void:
 		cal_panel.add_child(l)
 	var first := Time.get_unix_time_from_datetime_dict({"year": cal_year, "month": cal_month, "day": 1, "hour": 12, "minute": 0, "second": 0})
 	var start_day: int = int(Time.get_datetime_dict_from_unix_time(int(first)).weekday)
-	var length := [31, 29 if (cal_year % 4 == 0 and (cal_year % 100 != 0 or cal_year % 400 == 0)) else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][cal_month - 1]
+	var length: int = [31, 29 if (cal_year % 4 == 0 and (cal_year % 100 != 0 or cal_year % 400 == 0)) else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][cal_month - 1]
 	var today := Time.get_datetime_dict_from_system()
 	for d in length:
 		var slot := start_day + d
@@ -1167,7 +1167,7 @@ func _build_keyboard() -> void:
 	var rows := ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm,.?"]
 	keys.clear()
 	for r in rows.size():
-		var offset := [0.0, 0.0, 28.0, 56.0][r]
+		var offset: float = [0.0, 0.0, 28.0, 56.0][r]
 		for k in rows[r].length():
 			var ch: String = rows[r][k]
 			var b := _key(ch, Vector2(14 + offset + k * 66.0, 12 + r * 52.0), Vector2(60, 46))
