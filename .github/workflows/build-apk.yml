@@ -72,6 +72,7 @@ jobs:
           MOD_KEY=CITESTKEY123 PORT=8765 node server/server.js &
           godot --headless --import || echo "Godot quit badly after importing; continuing"
           test -f .godot/extension_list.cfg
+          godot --headless --check-only --script res://win11.gd
           godot --headless --check-only --script res://main.gd
           timeout 180 godot --headless --xr-mode off --fixed-fps 72 --script res://test.gd 2>&1 | tee test.log
           ! grep -E "SCRIPT ERROR|Parse Error" test.log

@@ -16,7 +16,7 @@ const CITY_LONG := 64.0
 const CITY_HALF := 22.0
 const CEILING := 16.0
 const SKY := Vector3(0, 40, 0)     # the tutorial room, above everything
-enum Area { FOREST, CITY, SKY_ROOM, MENU, SHORE, CAVE }
+enum Area { FOREST, CITY, SKY_ROOM, MENU, SHORE, CAVE, SCHOOL, SKYLANDS }
 const MENU_AT := Vector3(0, 100, 0)
 const LAVENDER := Color(0.68, 0.68, 0.82)
 const STUMP := 4.0          # inner radius of the clubhouse
@@ -45,6 +45,7 @@ void fragment() {
 }
 """
 const Cats = preload("res://cats.gd")
+const Win11 = preload("res://win11.gd")
 const INFECTED := Color(1.0, 0.25, 0.05)
 const COLOURS: Array[Color] = [Color(0.85, 0.47, 0.34), Color(0.9, 0.15, 0.15), Color(0.95, 0.8, 0.15),
 	Color(0.2, 0.75, 0.3), Color(0.15, 0.45, 0.9), Color(0.6, 0.3, 0.85), Color(0.95, 0.95, 0.95), Color(0.12, 0.12, 0.12)]
@@ -74,6 +75,10 @@ const EYEWEAR := ["GLASSES", "SUNGLASSES", "EYE PATCH", "SNORKEL"]
 const BEACH := Vector3(0, 0, 300)
 const WATER_Y := -0.35
 const CAVE_AT := Vector3(500, 0, 0)
+const SCHOOL_AT := Vector3(-600, 0, 0)
+const SCHOOL_SPAWN := Vector3(-33.0, 0.75, 0.0)
+const SKYLANDS_AT := Vector3(0, 0, -600)
+const SKYLANDS_SPAWN := Vector3(0, 0.75, 3.0)
 const MINE_Y := -60.0
 const MINE_N := 5
 const CHAMBER := 56.0
@@ -250,6 +255,26 @@ var mirrors: Array[Node3D] = []
 var code_texts: Array[Label3D] = []
 var bot_count := 0
 var fly := false
+# the school lab and the sky map
+var lab_pcs: Array = []
+var lab_fs: Dictionary = {}
+var lab_ray: Array = []              # only used by test.gd
+var lab_aim := [-1, -1]
+var lab_pull := [false, false]
+var lab_beam := [false, false]
+var thermals: Array = []
+var sky_rings: Array = []
+var ring_cool := 0.0
+# wings
+var wings_on := false
+var wings_root: Node3D
+var wing_pivots: Array = []
+var wing_mode := "off"
+var wing_force := ""                 # only used by test.gd
+var wing_flap := 0.0
+var wing_spread := 0.6
+var wing_bank := 0.0
+var wing_last_rel: Array = [null, null]
 var super_speed := false
 var version := 0
 var cmd_line := ""
@@ -568,6 +593,10 @@ func _press(action: String, value: Variant) -> void:
 			_teleport(CAVE_AT + CAVE_SPAWN)
 		"gostump":
 			_teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
+		"labpower":
+			_lab_press(int(value))
+		"goskystart":
+			_teleport(SKYLANDS_AT + SKYLANDS_SPAWN)
 		"mine":
 			_say("You slide down a shaft into the mines...")
 			_teleport(Vector3(CAVE_AT.x, MINE_Y + 0.75, 0) + _cell_centre(MINE_CELLS[int(value)]) + Vector3(0, 0, 2.4))
@@ -748,6 +777,12 @@ func _press(action: String, value: Variant) -> void:
 				"beach": _teleport(BEACH + Vector3(14, 0.75, 12))
 				"city": _teleport(Vector3(-ARENA - 6.0, HIGH + 0.75, 0))
 				"caves": _teleport(CAVE_AT + CAVE_SPAWN)
+				"school": _teleport(SCHOOL_AT + SCHOOL_SPAWN)
+				"sky":
+					if developer:
+						_teleport(SKYLANDS_AT + SKYLANDS_SPAWN)
+					else:
+						_say("The Sky is a developer map.")
 				_: _teleport(STUMP_AT + Vector3(0, HIGH + 0.75, 0))
 	_apply_settings()
 
@@ -817,12 +852,12 @@ func _command(line: String) -> void:
 		"update":
 			_update()
 		"map":
-			var places := {"caves": "caves", "cave": "caves", "mines": "caves", "park": "beach", "beach": "beach", "forest": "forest", "mall": "city", "city": "city"}
+			var places := {"caves": "caves", "cave": "caves", "mines": "caves", "park": "beach", "beach": "beach", "forest": "forest", "mall": "city", "city": "city", "school": "school", "lab": "school", "sky": "sky"}
 			if words.size() == 2 and places.has(words[1]):
 				_press("goto", places[words[1]])
 				_say("Going to the %s." % words[1])
 			else:
-				_say("Use: MAP PARK, FOREST, MALL or CAVES")
+				_say("Use: MAP PARK, FOREST, MALL, CAVES or SCHOOL")
 		"modkey":
 			if online and words.size() == 2:
 				net.send({"t": "modkey", "key": words[1]})
@@ -997,6 +1032,8 @@ func _make_sounds() -> void:
 		"splash": _noise(0.4, 0.15, 0.0),
 		"munch": _noise(0.18, 0.35, 140.0),
 		"scream": _scream(),
+		"startup": _chime(),
+		"brick": _noise(0.08, 0.5, 260.0),
 	}
 
 # a harsh rising screech with a deep boom underneath, for the monster
@@ -1188,12 +1225,20 @@ func _sky() -> void:
 		colour = Color(0.55, 0.75, 0.95)
 		density = 0.003
 		ambient = Color(0.85, 0.85, 0.92)
+	if area == Area.SCHOOL:
+		colour = Color(0.85, 0.88, 0.92)
+		density = 0.001
+		ambient = Color(1.0, 1.0, 1.0)
+	if area == Area.SKYLANDS:
+		colour = Color(0.45, 0.7, 1.0)
+		density = 0.0012
+		ambient = Color(0.9, 0.93, 1.0)
 	if area == Area.CAVE and not swimming:
 		colour = Color(0.01, 0.01, 0.03)
 		density = 0.018
 		ambient = Color(0.2, 0.2, 0.3)
 	if sun_light:
-		sun_light.light_energy = 0.0 if area == Area.CAVE else (0.5 if area == Area.CITY else 0.9)
+		sun_light.light_energy = 0.0 if area == Area.CAVE else (0.5 if area == Area.CITY or area == Area.SCHOOL else 0.9)
 	sky.background_color = colour
 	sky.fog_light_color = colour
 	sky.fog_density = density
@@ -2311,11 +2356,12 @@ func _build_stump() -> void:
 	travel.position = Vector3(-2.4, HIGH, -2.5)
 	travel.rotation.y = PI / 4.0
 	build_root.add_child(travel)
-	_panel(travel, Vector3(0, 0.75, -0.1), Vector3(1.2, 0.7, 0.06), Color(0.15, 0.3, 0.45))
-	_text("TRAVEL", Vector3(0, 1.15, -0.05), travel, 0.004)
-	_button(travel, Vector3(0, 0.78, 0), "WATER PARK", Color(0.9, 0.7, 0.2), "goto", "beach", 0.6)
-	_button(travel, Vector3(0, 0.42, 0), "CAVES", Color(0.45, 0.3, 0.7), "goto", "caves", 0.6)
-	_button(travel, Vector3(0, 0.6, 0), "MALL", Color(0.3, 0.3, 0.55), "goto", "city", 0.6)
+	_panel(travel, Vector3(0, 0.65, -0.1), Vector3(1.2, 0.95, 0.06), Color(0.15, 0.3, 0.45))
+	_text("TRAVEL", Vector3(0, 1.17, -0.05), travel, 0.004)
+	_button(travel, Vector3(0, 0.9, 0), "WATER PARK", Color(0.9, 0.7, 0.2), "goto", "beach", 0.6)
+	_button(travel, Vector3(0, 0.72, 0), "MALL", Color(0.3, 0.3, 0.55), "goto", "city", 0.6)
+	_button(travel, Vector3(0, 0.54, 0), "CAVES", Color(0.45, 0.3, 0.7), "goto", "caves", 0.6)
+	_button(travel, Vector3(0, 0.36, 0), "SCHOOL", Color(0.8, 0.35, 0.3), "goto", "school", 0.6)
 	_text("CITY", Vector3(0, HIGH + 2.4, -(STUMP - 0.05)), build_root, 0.006)
 	_text("FOREST", Vector3(0, HIGH + 2.4, STUMP - 0.05), build_root, 0.006).rotation.y = PI
 
@@ -2330,6 +2376,10 @@ func _build_stump() -> void:
 	_build_beach()
 	_build_caves()
 	_build_mines()
+	lab_fs = Win11.make_fs()
+	_build_school()
+	_build_skylands()
+	_build_wings()
 
 func _screen_label(pos: Vector3, parent: Node, size: float, ink := Color.WHITE) -> Label3D:
 	var label := _text("", pos, parent, size)
@@ -2708,6 +2758,8 @@ func _physics_process(delta: float) -> void:
 		_move_player(delta)
 		_check_buttons()
 		_check_mouse()
+	_wings_frame(delta)
+	_lab_frame(delta)
 	_change_area()
 	_sync_bots()
 	_move_bots(delta)
@@ -2920,6 +2972,8 @@ func _move_player(delta: float) -> void:
 				player.velocity.y -= GRAVITY * delta * 0.4
 			player.velocity = player.velocity.limit_length(6.0)
 			recent.clear()
+		elif wings_on and wing_mode == "spread" and (not player.is_on_floor() or wing_flap > 1.5):
+			_glide(delta)
 		elif fly and controllers[1].get_float("trigger") > 0.5:
 			player.velocity = -camera.global_basis.z * 8.0
 		else:
@@ -2932,6 +2986,9 @@ func _move_player(delta: float) -> void:
 	# anything that gets outside the map is put back where it last was
 	if _in_bounds(camera.global_position):
 		last_good = player.global_position
+	elif camera.global_position.z < -300.0 and camera.global_position.y < -88.0:
+		_say("You fell out of the sky!")
+		_teleport(SKYLANDS_AT + SKYLANDS_SPAWN)
 	else:
 		player.global_position = last_good
 		player.velocity = Vector3.ZERO
@@ -2960,6 +3017,10 @@ func _water_level(p: Vector3) -> float:
 	return -1000.0
 
 func _in_bounds(p: Vector3) -> bool:
+	if p.z < -300.0:
+		return absf(p.x) < 200.0 and absf(p.z - SKYLANDS_AT.z) < 200.0 and p.y > -90.0 and p.y < 130.0
+	if p.x < -300.0:
+		return absf(p.x - SCHOOL_AT.x) < 39.7 and absf(p.z) < 25.7 and p.y > -1.0 and p.y < 4.9
 	if p.x > 300.0:
 		if p.y > -30.0:
 			return absf(p.x - CAVE_AT.x) < 76.0 and absf(p.z) < 76.0 and p.y > -4.0 and p.y < 15.8
@@ -2978,6 +3039,10 @@ func _in_bounds(p: Vector3) -> bool:
 
 func _area() -> Area:
 	var p := camera.global_position
+	if p.z < -300.0:
+		return Area.SKYLANDS
+	if p.x < -300.0:
+		return Area.SCHOOL
 	if p.y > 85.0:
 		return Area.MENU
 	if p.y > 25.0:
@@ -2990,7 +3055,7 @@ func _area() -> Area:
 
 # the city is always casual
 func _mode_now() -> String:
-	return "CASUAL" if area == Area.CITY or area == Area.SHORE or area == Area.CAVE else MODES[mode]
+	return "CASUAL" if area == Area.CITY or area == Area.SHORE or area == Area.CAVE or area == Area.SCHOOL or area == Area.SKYLANDS else MODES[mode]
 
 # ---------- bots and game modes ----------
 
@@ -3793,7 +3858,7 @@ func _wanted_track() -> String:
 		return "city"
 	if area == Area.SHORE:
 		return "forest"
-	if area == Area.CAVE:
+	if area == Area.CAVE or area == Area.SCHOOL or area == Area.SKYLANDS:
 		return ""
 	if in_round and _mode_now() != "CASUAL":
 		return "tag"
@@ -4078,9 +4143,9 @@ func _build_mod_menu() -> void:
 	mod_status = _text("", Vector3(0, 0.45, 0), mod_menu, 0.0016)
 	var tabs := ["MOVE", "PLAYERS", "WORLD", "FUN"]
 	var pages := [
-		[["FLY", "fly"], ["SPEED", "speed"], ["LOW GRAVITY", "gravity"], ["LONG ARMS", "arms"], ["JUMP BOOST", "jump"], ["SWIM FAST", "swimfast"]],
+		[["FLY", "fly"], ["SPEED", "speed"], ["LOW GRAVITY", "gravity"], ["LONG ARMS", "arms"], ["JUMP BOOST", "jump"], ["SWIM FAST", "swimfast"], ["WINGS", "wings"]],
 		[["KICK GUN", "kick"], ["BAN GUN", "ban"], ["NO GUN", "nogun"], ["TAG ME", "tagme"], ["UNTAG ME", "untag"], ["ALL CATS", "cats"]],
-		[["GO FOREST", "forest"], ["GO MALL", "city"], ["GO PARK", "beach"], ["DEV ROOM", "room"], ["GO GAZEBO", "gazebo"], ["GO POOL", "pool"]],
+		[["GO FOREST", "forest"], ["GO MALL", "city"], ["GO PARK", "beach"], ["DEV ROOM", "room"], ["GO GAZEBO", "gazebo"], ["GO POOL", "pool"], ["GO SCHOOL", "school"], ["GO SKY", "sky"]],
 		[["RAINBOW", "rainbow"], ["BOTS +5", "bots"], ["CLEAR BOTS", "nobots"], ["FREEZE BOTS", "freeze"]]]
 	for t in tabs.size():
 		_button(mod_menu, Vector3(-0.54 + t * 0.36, 0.62, 0), tabs[t], Color(0.35, 0.2, 0.55), "modtab", t, 0.33)
@@ -4410,11 +4475,11 @@ func _toggle_mods() -> void:
 func _mod_text() -> void:
 	var flags := PackedStringArray()
 	for pair in [["fly", fly], ["speed", super_speed], ["low-g", low_gravity], ["arms", arm_length > ARM_LENGTH],
-			["jump", jump_boost], ["rainbow", rainbow], ["frozen", bots_frozen], ["swim", swim_fast]]:
+			["jump", jump_boost], ["wings", wings_on], ["rainbow", rainbow], ["frozen", bots_frozen], ["swim", swim_fast]]:
 		if pair[1]:
 			flags.append(pair[0])
 	var on := {"fly": fly, "speed": super_speed, "gravity": low_gravity, "arms": arm_length > ARM_LENGTH, "jump": jump_boost,
-		"rainbow": rainbow, "freeze": bots_frozen, "swimfast": swim_fast, "kick": gun == "kick", "ban": gun == "ban", "nogun": gun == ""}
+		"rainbow": rainbow, "freeze": bots_frozen, "swimfast": swim_fast, "wings": wings_on, "kick": gun == "kick", "ban": gun == "ban", "nogun": gun == ""}
 	for key in on:
 		mod_buttons[key][0].material_override = _material(Color(0.1, 0.65, 0.25) if on[key] else mod_buttons[key][1])
 	mod_status.text = "MOD MENU (Y to close)   on: %s\ngun: %s (trigger to shoot)" % [", ".join(flags) if not flags.is_empty() else "nothing", gun.to_upper() if gun else "none"]
@@ -4452,7 +4517,10 @@ func _mod(what: String) -> void:
 			owned = ITEMS.duplicate()
 			owned.append("ADMIN")
 			_apply_settings()
-		"forest", "city", "beach": _press("goto", what)
+		"forest", "city", "beach", "school", "sky": _press("goto", what)
+		"wings":
+			wings_on = not wings_on
+			wings_root.visible = wings_on
 		"close": mod_menu.visible = false
 	_mod_text()
 
@@ -4996,6 +5064,601 @@ func _monster_sent_you_back() -> void:
 	mon_cell = Vector2i(3, 3)
 	mon_goal = Vector2i(1, 1)
 	monster.position = _cell_centre(mon_cell)
+
+# ---------- the school: corridor, PC lab, classroom, art room, cafeteria, library and gym ----------
+
+func _wall_x(z: float, x0: float, x1: float, gaps: Array, c: Color) -> void:
+	var cur := x0
+	var sorted := gaps.duplicate()
+	sorted.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	for g in sorted:
+		if g[0] > cur:
+			_block(Vector3((cur + g[0]) / 2.0, 2.5, z), Vector3(g[0] - cur, 5.0, 0.4), c, 0.0, "brick")
+		_block(Vector3((g[0] + g[1]) / 2.0, 4.4, z), Vector3(g[1] - g[0], 1.2, 0.4), c, 0.0, "brick")
+		cur = g[1]
+	if x1 > cur:
+		_block(Vector3((cur + x1) / 2.0, 2.5, z), Vector3(x1 - cur, 5.0, 0.4), c, 0.0, "brick")
+
+func _wall_z(x: float, z0: float, z1: float, gaps: Array, c: Color) -> void:
+	var cur := z0
+	var sorted := gaps.duplicate()
+	sorted.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	for g in sorted:
+		if g[0] > cur:
+			_block(Vector3(x, 2.5, (cur + g[0]) / 2.0), Vector3(0.4, 5.0, g[0] - cur), c, 0.0, "brick")
+		_block(Vector3(x, 4.4, (g[0] + g[1]) / 2.0), Vector3(0.4, 1.2, g[1] - g[0]), c, 0.0, "brick")
+		cur = g[1]
+	if z1 > cur:
+		_block(Vector3(x, 2.5, (cur + z1) / 2.0), Vector3(0.4, 5.0, z1 - cur), c, 0.0, "brick")
+
+func _chair(at: Vector3, turn: float, c: Color) -> void:
+	var node := Node3D.new()
+	node.position = at
+	node.rotation.y = turn
+	build_root.add_child(node)
+	_panel(node, Vector3(0, 0.45, 0), Vector3(0.45, 0.06, 0.45), c)
+	_panel(node, Vector3(0, 0.75, 0.2), Vector3(0.45, 0.55, 0.05), c)
+	_panel(node, Vector3(0, 0.22, 0), Vector3(0.06, 0.44, 0.06), Color(0.2, 0.2, 0.22))
+
+func _school_desk(at: Vector3, turn: float, c: Color) -> void:
+	_block(at + Vector3(0, 0.7, 0), Vector3(0.9, 0.06, 0.6), c, turn, "wood")
+	for s in [-0.38, 0.38]:
+		_panel(build_root, at + Vector3(s, 0.35, 0), Vector3(0.05, 0.7, 0.5), Color(0.3, 0.3, 0.34))
+
+func _wallboard(at: Vector3, width: float, turn: float, words: String, c := Color(0.97, 0.97, 0.95)) -> void:
+	var node := Node3D.new()
+	node.position = at
+	node.rotation.y = turn
+	build_root.add_child(node)
+	_panel(node, Vector3.ZERO, Vector3(width + 0.3, 2.5, 0.08), Color(0.35, 0.35, 0.38))
+	_panel(node, Vector3(0, 0, 0.045), Vector3(width, 2.2, 0.02), c)
+	var t := _text(words, Vector3(0, 0, 0.065), node, 0.0045)
+	t.modulate = Color(0.1, 0.15, 0.45)
+
+func _build_school() -> void:
+	var room := Node3D.new()
+	room.position = SCHOOL_AT
+	add_child(room)
+	build_root = room
+	var cream := Color(0.93, 0.9, 0.8)
+	var random := RandomNumberGenerator.new()
+	random.seed = 11
+	lab_pcs.clear()
+	_deck(-41.0, 41.0, -27.0, 27.0, [], Color(0.82, 0.8, 0.74), "brick")
+	_block(Vector3(0, 5.5, 0), Vector3(83, 1, 55), Color(0.92, 0.92, 0.95), 0.0, "brick")
+	# outer walls
+	_wall_x(-26.2, -40.4, 40.4, [], cream)
+	_wall_x(26.2, -40.4, 40.4, [], cream)
+	_wall_z(-40.2, -26.4, 26.4, [], cream)
+	_wall_z(40.2, -26.4, 26.4, [], cream)
+	# the long corridor and the doors off it
+	_wall_x(-3.0, -40.0, 40.0, [[-20.0, -16.5], [-10.0, -6.5], [4.0, 7.5], [28.0, 31.5]], cream)
+	_wall_x(3.0, -40.0, 40.0, [[-28.0, -24.5], [-3.0, 0.5], [20.0, 23.5], [30.0, 33.5]], cream)
+	_wall_z(-4.0, -26.0, -3.0, [], cream)
+	_wall_z(22.0, -26.0, -3.0, [], cream)
+	_wall_z(-14.0, 3.0, 26.0, [], cream)
+	_wall_z(12.0, 3.0, 26.0, [], cream)
+	# ceiling lights
+	for x in range(-36, 40, 8):
+		_neon(Vector3(x, 4.95, 0), Vector3(2.4, 0.05, 0.5), Color(1.0, 1.0, 0.95))
+	for room_x in [-22.0, 9.0, 31.0]:
+		for dz in [-20.0, -12.0]:
+			_neon(Vector3(room_x, 4.95, dz), Vector3(3.0, 0.05, 0.6), Color(1.0, 1.0, 0.95))
+	for room_x in [-27.0, -1.0, 26.0]:
+		for dz in [10.0, 19.0]:
+			_neon(Vector3(room_x, 4.95, dz), Vector3(3.0, 0.05, 0.6), Color(1.0, 1.0, 0.95))
+	# lockers down both sides of the corridor, with a gap at each door
+	var north_doors := [[-20.0, -16.5], [-10.0, -6.5], [4.0, 7.5], [28.0, 31.5]]
+	var south_doors := [[-28.0, -24.5], [-3.0, 0.5], [20.0, 23.5], [30.0, 33.5]]
+	for side in 2:
+		var doors: Array = north_doors if side == 0 else south_doors
+		var z := -2.65 if side == 0 else 2.65
+		var x := -33.0
+		var k := 0
+		while x < 39.0:
+			var clear := true
+			for d in doors:
+				if x + 2.0 > d[0] - 0.4 and x < d[1] + 0.4:
+					clear = false
+			if clear:
+				_panel(build_root, Vector3(x + 1.0, 1.0, z), Vector3(1.95, 2.0, 0.45), [Color(0.2, 0.4, 0.8), Color(0.8, 0.25, 0.2), Color(0.2, 0.65, 0.45), Color(0.9, 0.7, 0.2)][(k + side) % 4])
+				_panel(build_root, Vector3(x + 1.0, 1.0, z + (0.23 if side == 0 else -0.23)), Vector3(0.04, 1.9, 0.02), Color(0.1, 0.1, 0.12))
+			x += 2.0
+			k += 1
+	# the lobby at the west end
+	_portal(Vector3(-37.0, 0, 1.8), "UP TO THE STUMP", "gostump", null, Color(1.0, 0.9, 0.5), 1.4)
+	_sign("CLAUDE TAG HIGH", Vector3(-39.8, 3.2, 0), PI / 2.0, 0.012)
+	_sign("PC LAB", Vector3(-18.3, 4.3, -2.75), 0.0, 0.01)
+	_sign("PC LAB", Vector3(-8.3, 4.3, -2.75), 0.0, 0.01)
+	_sign("CLASSROOM", Vector3(5.8, 4.3, -2.75), 0.0, 0.008)
+	_sign("ART ROOM", Vector3(29.8, 4.3, -2.75), 0.0, 0.008)
+	_sign("CAFETERIA", Vector3(-26.3, 4.3, 2.75), PI, 0.008)
+	_sign("LIBRARY", Vector3(-1.3, 4.3, 2.75), PI, 0.008)
+	_sign("GYM", Vector3(21.8, 4.3, 2.75), PI, 0.01)
+	_sign("GYM", Vector3(31.8, 4.3, 2.75), PI, 0.01)
+	_wallboard(Vector3(-37.0, 2.3, -2.7), 2.6, 0.0, "WELCOME!\nPC lab: first left\nand second door.\nPoint a hand laser at a\nscreen, squeeze the trigger.", Color(0.95, 0.93, 0.8))
+	# a trophy case
+	_panel(build_root, Vector3(-39.5, 1.1, -1.2), Vector3(0.5, 2.2, 2.4), Color(0.5, 0.35, 0.2))
+	for k in 4:
+		_ball(0.14, _glow(Color(1.0, 0.8, 0.2)), Vector3(-39.3, 0.6 + (k % 2) * 0.8, -2.0 + (k / 2) * 1.4), build_root)
+	# ---- the PC lab
+	_wallboard(Vector3(-22.0, 2.4, -25.8), 9.0, 0.0, "COMPUTER LAB\nWindows 11 desktops. Explorer, Edge, Notepad,\nCalculator, Paint, Settings, Terminal, Minesweeper.\nFiles saved in Documents are shared by every PC.")
+	var number := 1
+	for row in 4:
+		for col in 4:
+			_build_lab_pc(Vector3(-34.0 + col * 6.0, 0, -22.0 + row * 4.0), number)
+			number += 1
+	_build_lab_pc(Vector3(-8.5, 0, -23.0), 17)
+	for k in 4:
+		_chair(Vector3(-8.5, 0, -22.0), PI, Color(0.2, 0.2, 0.25))
+		break
+	_block(Vector3(-27.0, 0.45, -5.0), Vector3(14.0, 0.9, 0.5), Color(0.5, 0.35, 0.2), 0.0, "wood")
+	_sign("PLEASE LOG OFF WHEN YOU ARE DONE", Vector3(-27.0, 1.2, -5.3), PI, 0.004)
+	# ---- the classroom
+	_wallboard(Vector3(9.0, 2.3, -25.8), 8.0, 0.0, "MATHS TODAY\n7 x 8 = ?\n9 x 6 = ?\nHomework: page 42")
+	for row in 4:
+		for col in 5:
+			var at := Vector3(-1.0 + col * 4.0 + (4.0 if col > 1 else 0.0) * 0.0, 0, -20.0 + row * 3.8)
+			_school_desk(at, 0.0, Color(0.75, 0.6, 0.4))
+			_chair(at + Vector3(0, 0, 0.7), PI, Color(0.2, 0.45, 0.8))
+	_block(Vector3(9.0, 0.45, -23.0), Vector3(2.4, 0.9, 1.0), Color(0.45, 0.3, 0.18), 0.0, "wood")
+	var clock := _ball(0.4, _flat(Color(0.95, 0.95, 0.95)), Vector3(9.0, 4.2, -25.7), build_root)
+	clock.scale = Vector3(1, 1, 0.1)
+	# ---- the art room
+	for k in 5:
+		var at2 := Vector3(24.5 + k * 3.2, 0, -22.0)
+		_panel(build_root, at2 + Vector3(0, 1.0, 0), Vector3(1.1, 1.4, 0.05), Color(0.95, 0.95, 0.92))
+		_panel(build_root, at2 + Vector3(-0.35, 0.5, 0), Vector3(0.05, 1.0, 0.05), Color(0.5, 0.35, 0.2))
+		_panel(build_root, at2 + Vector3(0.35, 0.5, 0), Vector3(0.05, 1.0, 0.05), Color(0.5, 0.35, 0.2))
+		for s in 5:
+			_ball(0.12, _flat(Color.from_hsv(random.randf(), 0.8, 0.95)), at2 + Vector3(random.randf_range(-0.4, 0.4), 0.7 + random.randf_range(0.0, 0.6), 0.04), build_root).scale = Vector3(1, 1, 0.2)
+	_block(Vector3(31.0, 0.45, -14.0), Vector3(10.0, 0.9, 1.6), Color(0.85, 0.75, 0.55), 0.0, "wood")
+	for k in 8:
+		_ball(0.1, _flat(Color.from_hsv(k / 8.0, 0.9, 1.0)), Vector3(27.0 + k * 1.1, 0.98, -14.0 + (k % 2) * 0.3), build_root)
+	_sign("ART ROOM\nmake something", Vector3(31.0, 3.4, -25.8), 0.0, 0.01)
+	# ---- the cafeteria
+	for row in 3:
+		_block(Vector3(-27.0, 0.72, 8.0 + row * 5.5), Vector3(9.0, 0.08, 1.3), Color(0.85, 0.82, 0.75), 0.0, "wood")
+		_panel(build_root, Vector3(-27.0, 0.36, 8.0 + row * 5.5), Vector3(8.6, 0.7, 0.2), Color(0.35, 0.35, 0.4))
+		for s in [-1.0, 1.0]:
+			_panel(build_root, Vector3(-27.0, 0.42, 8.0 + row * 5.5 + s * 1.0), Vector3(8.6, 0.06, 0.4), Color(0.7, 0.3, 0.2))
+	_block(Vector3(-27.0, 0.55, 24.5), Vector3(14.0, 1.1, 1.4), Color(0.75, 0.75, 0.8), 0.0, "wood")
+	for k in 6:
+		_ball(0.22, _flat(Color.from_hsv(k / 6.0, 0.6, 0.95)), Vector3(-32.0 + k * 2.0, 1.3, 24.5), build_root)
+	_sign("LUNCH MENU\nPizza - Pasta - Salad\nApples - Milk", Vector3(-27.0, 3.0, 25.8), PI, 0.01)
+	# ---- the library
+	for row in 5:
+		_block(Vector3(-8.0 + row * 4.0, 1.1, 12.0), Vector3(0.6, 2.2, 7.0), Color(0.5, 0.33, 0.18), 0.0, "wood")
+		for k in 14:
+			_panel(build_root, Vector3(-8.0 + row * 4.0 + 0.32, 0.4 + (k % 4) * 0.5, 9.0 + k * 0.45), Vector3(0.04, 0.4, 0.3), Color.from_hsv(random.randf(), 0.6, 0.8))
+	_block(Vector3(-1.0, 0.72, 21.5), Vector3(4.0, 0.08, 1.4), Color(0.7, 0.55, 0.35), 0.0, "wood")
+	_chair(Vector3(-2.0, 0, 22.5), PI, Color(0.55, 0.25, 0.2))
+	_chair(Vector3(0.0, 0, 22.5), PI, Color(0.55, 0.25, 0.2))
+	_sign("SHHH - LIBRARY", Vector3(-1.0, 3.4, 25.8), PI, 0.01)
+	# ---- the gym: a wooden court, hoops and bleachers
+	_panel(build_root, Vector3(26.0, 0.02, 14.0), Vector3(26.0, 0.04, 21.0), Color(0.85, 0.62, 0.3))
+	for line in [[Vector3(26.0, 0.05, 14.0), Vector3(0.1, 0.01, 19.0)], [Vector3(26.0, 0.05, 4.6), Vector3(24.0, 0.01, 0.1)], [Vector3(26.0, 0.05, 23.4), Vector3(24.0, 0.01, 0.1)], [Vector3(14.0, 0.05, 14.0), Vector3(0.1, 0.01, 19.0)], [Vector3(38.0, 0.05, 14.0), Vector3(0.1, 0.01, 19.0)]]:
+		_panel(build_root, line[0], line[1], Color(0.97, 0.97, 0.95))
+	for end in [-1.0, 1.0]:
+		var hx := 26.0 + end * 11.6
+		_trunk(Vector3(hx + end * 0.4, 0, 14.0), 0.08, 3.0, Color(0.3, 0.3, 0.35))
+		_panel(build_root, Vector3(hx, 3.1, 14.0), Vector3(0.06, 1.1, 1.8), Color(0.97, 0.97, 0.97))
+		var rim := TorusMesh.new()
+		rim.inner_radius = 0.22
+		rim.outer_radius = 0.26
+		_mesh(rim, _glow(Color(1.0, 0.4, 0.1)), Vector3(hx - end * 0.35, 2.9, 14.0), build_root)
+		_cone(0.22, 0.12, 0.45, _material(Color(0.95, 0.95, 0.95)), Vector3(hx - end * 0.35, 2.65, 14.0), build_root)
+	for step in 4:
+		_block(Vector3(26.0, 0.3 + step * 0.6, 25.0 - step * 0.8 - 0.0), Vector3(22.0, 0.6, 1.0 + 0.0), Color(0.55, 0.38, 0.22), 0.0, "wood")
+	_sign("GO CLAUDE TAG!", Vector3(26.0, 4.0, 3.3), PI, 0.02)
+	_ball(0.12, _material(Color(0.95, 0.5, 0.15)), Vector3(26.0, 0.12, 12.0), build_root)
+	_portal(Vector3(-37.0, 0, -1.8), "BACK TO STUMP", "gostump", null, Color(0.7, 1.0, 0.8), 0.0001)
+	build_root = self
+
+# one lab desk with a monitor whose screen runs a Windows 11 style desktop
+func _build_lab_pc(at: Vector3, number: int) -> void:
+	_block(at + Vector3(0, 0.37, 0), Vector3(1.7, 0.74, 0.85), Color(0.78, 0.7, 0.55), 0.0, "wood")
+	_panel(build_root, at + Vector3(0, 1.13, 0), Vector3(0.98, 0.58, 0.05), Color(0.08, 0.08, 0.1))
+	_panel(build_root, at + Vector3(0, 0.88, -0.02), Vector3(0.08, 0.3, 0.06), Color(0.15, 0.15, 0.18))
+	_panel(build_root, at + Vector3(0, 0.75, 0.02), Vector3(0.4, 0.03, 0.25), Color(0.15, 0.15, 0.18))
+	_panel(build_root, at + Vector3(-0.1, 0.77, 0.3), Vector3(0.55, 0.03, 0.2), Color(0.85, 0.85, 0.88))
+	_panel(build_root, at + Vector3(0.42, 0.77, 0.3), Vector3(0.08, 0.03, 0.12), Color(0.85, 0.85, 0.88))
+	_chair(at + Vector3(0, 0, 1.2), PI, Color(0.2, 0.2, 0.25))
+	var node := Node3D.new()
+	node.position = at
+	build_root.add_child(node)
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(1280, 720)
+	viewport.disable_3d = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	node.add_child(viewport)
+	var desk = Win11.new()
+	desk.setup(lab_fs, "LAB-PC-%02d" % number)
+	viewport.add_child(desk)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.9, 0.506)
+	var glass := StandardMaterial3D.new()
+	glass.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glass.albedo_texture = viewport.get_texture()
+	var screen := _mesh(quad, glass, Vector3(0, 1.13, 0.03), node)
+	var index := lab_pcs.size()
+	desk.chime.connect(func(_kind: String) -> void: _play("startup", node.global_position + Vector3(0, 1.1, 0.3)))
+	_button(node, Vector3(0.38, 0.8, 0.5), "", Color(0.2, 0.8, 0.3), "labpower", index, 0.1)
+	_text("%02d" % number, Vector3(-0.8, 0.9, 0.44), node, 0.004).modulate = Color(0.3, 0.3, 0.35)
+	lab_pcs.append({"node": node, "desk": desk, "vp": viewport, "screen": screen, "auto": true, "gap": 0.0})
+
+# ---------- the lab frame: pointing at the monitors ----------
+
+func _lab_frame(delta: float) -> void:
+	if lab_pcs.is_empty():
+		return
+	var head := camera.global_position
+	var built_one := false
+	for i in lab_pcs.size():
+		var pcs: Dictionary = lab_pcs[i]
+		var desk = pcs.desk
+		var vp: SubViewport = pcs.vp
+		var screen: Node3D = pcs.screen
+		var dist := head.distance_to(screen.global_position) if area == Area.SCHOOL else 999.0
+		if dist < 9.0 and not desk.built and not built_one:
+			desk.build()
+			built_one = true
+		if desk.built:
+			desk.tick(delta)
+			if dist < 3.0 and desk.phase == "off" and pcs.auto:
+				desk.power_on()
+			# only the screens near you are redrawn, the rest keep their last picture
+			if dist < 4.0 or pcs.get("pointed", false):
+				vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+			elif dist < 10.0:
+				pcs.gap = float(pcs.gap) - delta
+				if float(pcs.gap) <= 0.0:
+					pcs.gap = 0.5
+					vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+			else:
+				vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		pcs["pointed"] = false
+	if area != Area.SCHOOL:
+		return
+	for i in 2:
+		var from := Vector3.ZERO
+		var way := Vector3.ZERO
+		var pulled := false
+		var right := false
+		var wheel := 0.0
+		if not lab_ray.is_empty():
+			from = lab_ray[i].from
+			way = lab_ray[i].way
+			pulled = lab_ray[i].pulled
+			right = lab_ray[i].get("right", false)
+		elif hands[i].visible:
+			var pointer: Node3D = aims[i] if not hand_mode[i] and aims[i].get_has_tracking_data() else hands[i]
+			from = pointer.global_position
+			way = -pointer.global_basis.z.normalized()
+			pulled = trigger[i] > 0.6
+			if controllers[i].get_has_tracking_data():
+				right = controllers[i].is_button_pressed("by_button")
+				wheel = controllers[i].get_vector2("primary").y * 0.5 if absf(controllers[i].get_vector2("primary").y) > 0.5 else 0.0
+		var hit_index := -1
+		var hit_px := Vector2.ZERO
+		var length := 3.5
+		if way != Vector3.ZERO:
+			for k in lab_pcs.size():
+				var s: Node3D = lab_pcs[k].screen
+				if not (lab_pcs[k].desk.built and lab_pcs[k].desk.phase != "off"):
+					continue
+				var hit := _meet(s, from, way, 0.0)
+				if not hit.is_empty() and hit.t < length and absf(hit.at.x) < 0.45 and absf(hit.at.y) < 0.253:
+					length = hit.t
+					hit_index = k
+					hit_px = Vector2((hit.at.x + 0.45) / 0.9 * 1280.0, (0.253 - hit.at.y) / 0.506 * 720.0)
+		# one laser per hand; release the screen the hand left
+		if lab_aim[i] != hit_index and lab_aim[i] >= 0:
+			lab_pcs[lab_aim[i]].desk.leave()
+		lab_aim[i] = hit_index
+		if hit_index >= 0:
+			lab_pcs[hit_index].desk.point(hit_px, pulled, right, wheel)
+			lab_pcs[hit_index]["pointed"] = true
+			if pulled and not lab_pull[i]:
+				_buzz(i, 0.3, 0.03)
+			beams[i].visible = true
+			dots[i].visible = true
+			var up := Vector3.RIGHT if absf(way.dot(Vector3.UP)) > 0.99 else Vector3.UP
+			beams[i].global_transform = Transform3D(Basis.looking_at(way, up), from + way * length / 2.0)
+			beams[i].scale = Vector3(1, 1, length)
+			dots[i].global_position = from + way * length
+			lab_beam[i] = true
+		elif lab_beam[i]:
+			beams[i].visible = false
+			dots[i].visible = false
+			lab_beam[i] = false
+		lab_pull[i] = pulled
+
+func _lab_press(index: int) -> void:
+	if index >= 0 and index < lab_pcs.size():
+		var pcs: Dictionary = lab_pcs[index]
+		pcs.auto = false
+		pcs.desk.power_toggle()
+		if pcs.desk.phase == "boot":
+			pcs.auto = true
+
+# a rising little chime for the PCs starting up
+func _chime() -> AudioStreamWAV:
+	var rate := 22050
+	var notes := [392.0, 523.25, 659.25, 783.99, 1046.5]
+	var count := int(rate * 1.6)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	for i in count:
+		var s := float(i) / rate
+		var sample := 0.0
+		for k in notes.size():
+			var start := k * 0.18
+			if s >= start:
+				var age := s - start
+				sample += sin(TAU * notes[k] * age) * exp(-age * 2.6) * 0.28 + sin(TAU * notes[k] * 2.0 * age) * exp(-age * 4.0) * 0.08
+		data.encode_s16(i * 2, int(clampf(sample, -1.0, 1.0) * 26000))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.data = data
+	return wav
+
+# ---------- THE SKY: a developer map of floating islands, updrafts and boost rings ----------
+
+func _island(at: Vector3, radius: float, c: Color, trees := 3) -> void:
+	var top := CylinderShape3D.new()
+	top.radius = radius
+	top.height = 2.0
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius * 0.92
+	mesh.height = 2.0
+	mesh.radial_segments = 20
+	_solid(top, mesh, c, at + Vector3(0, -1.0, 0), 0.0, "grass")
+	var rock := _material(Color(0.45, 0.38, 0.32), "rock")
+	_cone(radius * 0.12, radius * 0.9, radius * 1.4, rock, at + Vector3(0, -2.0 - radius * 0.7, 0), build_root)
+	var random := RandomNumberGenerator.new()
+	random.seed = int(at.x * 7.0 + at.y * 13.0 + at.z * 3.0)
+	for k in trees:
+		var a := random.randf() * TAU
+		var r := random.randf_range(0.25, 0.8) * radius
+		var base := at + Vector3(cos(a) * r, 0, sin(a) * r)
+		_trunk(base, 0.18, 2.0, Color(0.45, 0.3, 0.15))
+		_ball(1.1, _material(Color(0.25, 0.6, 0.25)), base + Vector3(0, 2.5, 0), build_root)
+		_ball(0.8, _material(Color(0.3, 0.7, 0.3)), base + Vector3(0.4, 3.2, 0.2), build_root)
+	for k in int(radius * 1.2):
+		var a2 := random.randf() * TAU
+		var r2 := random.randf() * radius * 0.9
+		_ball(0.1, _glow(Color.from_hsv(random.randf(), 0.6, 1.0)), at + Vector3(cos(a2) * r2, 0.12, sin(a2) * r2), build_root)
+
+func _cloud(at: Vector3, size: float) -> void:
+	for k in 4:
+		var puff := _ball(size * (0.6 + 0.2 * (k % 2)), _flat(Color(1, 1, 1)), at + Vector3((k - 1.5) * size * 0.7, (k % 2) * size * 0.15, 0), build_root)
+		puff.scale = Vector3(1.3, 0.55, 1.0)
+
+func _updraft(at: Vector3, radius: float, bottom: float, top: float) -> void:
+	thermals.append([at + Vector3(0, bottom, 0), radius, top - bottom])
+	var tube := CylinderMesh.new()
+	tube.top_radius = radius
+	tube.bottom_radius = radius
+	tube.height = top - bottom
+	tube.radial_segments = 16
+	var ghost := StandardMaterial3D.new()
+	ghost.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ghost.albedo_color = Color(1, 1, 1, 0.1)
+	ghost.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ghost.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_mesh(tube, ghost, at + Vector3(0, (bottom + top) / 2.0, 0), build_root)
+	for k in 6:
+		var ribbon := TorusMesh.new()
+		ribbon.inner_radius = radius * 0.8
+		ribbon.outer_radius = radius * 0.86
+		_mesh(ribbon, _glow(Color(0.8, 0.95, 1.0)), at + Vector3(0, bottom + (top - bottom) * (k + 0.5) / 6.0, 0), build_root)
+
+func _boost_ring(at: Vector3, axis: Vector3) -> void:
+	var ring := TorusMesh.new()
+	ring.inner_radius = 2.1
+	ring.outer_radius = 2.5
+	var node := _mesh(ring, _glow(Color(1.0, 0.8, 0.2)), at, build_root)
+	node.look_at_from_position(at, at + axis, Vector3.UP)
+	node.rotate_object_local(Vector3.RIGHT, PI / 2.0)
+	sky_rings.append({"at": at + SKYLANDS_AT * 0.0, "axis": axis.normalized()})
+
+func _build_skylands() -> void:
+	var room := Node3D.new()
+	room.position = SKYLANDS_AT
+	add_child(room)
+	build_root = room
+	thermals.clear()
+	sky_rings.clear()
+	var grass := Color(0.4, 0.72, 0.3)
+	_island(Vector3.ZERO, 15.0, grass, 5)
+	_sign("THE SKY\ndeveloper map", Vector3(0, 2.8, -12.0), 0.0, 0.012)
+	_sign("Toggle WINGS on the mod menu\nSpread your arms and jump off\nFlap down to climb, lean to turn\nGrip = wings on your back\nGrip + trigger = wings wrap you", Vector3(-7.0, 1.6, 6.0), PI / 2.0 + 0.4, 0.0045)
+	_portal(Vector3(8.0, 0, 6.0), "BACK TO STUMP", "gostump", null, Color(1.0, 0.9, 0.5), 1.3)
+	_button(room, Vector3(-5.0, 1.0, 9.0), "WINGS", Color(0.3, 0.55, 0.9), "mod", "wings", 0.4)
+	# a windsock
+	_trunk(Vector3(11.0, 0, -6.0), 0.06, 3.0, Color(0.7, 0.7, 0.75))
+	_cone(0.35, 0.12, 1.1, _material(Color(1.0, 0.45, 0.1)), Vector3(11.0, 3.0, -5.4), build_root)
+	# the islands, high and low
+	var islands := [[Vector3(-45, 8, -30), 7.0], [Vector3(40, 14, -50), 8.0], [Vector3(-70, 25, -90), 9.0], [Vector3(60, 35, -110), 6.0],
+		[Vector3(-95, 45, -20), 6.0], [Vector3(100, 20, 10), 7.0], [Vector3(20, -10, 60), 10.0], [Vector3(-40, 5, 70), 5.0], [Vector3(-20, 18, -70), 4.0]]
+	for k in islands.size():
+		_island(islands[k][0], islands[k][1], grass.lerp(Color(0.6, 0.8, 0.35), (k % 3) / 3.0), 2 + k % 3)
+	# stepping stones so nobody is stuck on the first island
+	for k in 4:
+		_island(Vector3(-17.0 - k * 7.0, 1.0 + k * 1.8, -10.0 - k * 5.0), 2.6, grass, 0)
+	# the big high island with a temple and a golden ring
+	var peak := Vector3(0, 55, -150)
+	_island(peak, 14.0, Color(0.75, 0.82, 0.6), 4)
+	for k in 8:
+		var a := k * TAU / 8.0
+		_trunk(peak + Vector3(cos(a) * 7.0, 0, sin(a) * 7.0), 0.5, 5.0, Color(0.95, 0.93, 0.88))
+	_block(peak + Vector3(0, 5.3, 0), Vector3(17.0, 0.6, 17.0), Color(0.95, 0.93, 0.88), 0.0, "rock")
+	_portal(peak + Vector3(0, 0, 0), "THE SUMMIT", "goskystart", null, Color(1.0, 0.85, 0.3), 1.5)
+	_sign("THE SUMMIT\nglide back down!", peak + Vector3(0, 3.0, 9.0), PI, 0.012)
+	# updrafts: stand in one with your wings spread and rise
+	_updraft(Vector3(-30, 0, -15), 5.0, -20.0, 45.0)
+	_updraft(Vector3(-58, 0, -60), 5.0, -10.0, 60.0)
+	_updraft(Vector3(25, 0, -80), 6.0, -10.0, 75.0)
+	_updraft(Vector3(0, 0, -115), 6.0, -10.0, 85.0)
+	_updraft(Vector3(60, 0, 35), 5.0, -20.0, 40.0)
+	# golden boost rings: fly through for speed
+	for k in 6:
+		_boost_ring(Vector3(10.0 + k * 6.0, 28.0 - k * 3.0, -26.0 - k * 24.0), Vector3(0.1, -0.1, -1.0))
+	# the sea of clouds
+	var random := RandomNumberGenerator.new()
+	random.seed = 4
+	for k in 40:
+		_cloud(Vector3(random.randf_range(-180, 180), random.randf_range(-60, -35), random.randf_range(-180, 120)), random.randf_range(5.0, 11.0))
+	for k in 18:
+		_cloud(Vector3(random.randf_range(-170, 170), random.randf_range(20, 90), random.randf_range(-190, 110)), random.randf_range(3.0, 7.0))
+	var sun := _ball(30.0, _flat(Color(1.0, 0.97, 0.75)), Vector3(250, 230, -300), build_root)
+	sun.scale = Vector3(1, 1, 1)
+	build_root = self
+
+# ---------- WINGS: toggle on the mod menu, work in every map ----------
+
+func _build_wings() -> void:
+	wings_root = Node3D.new()
+	wings_root.visible = false
+	add_child(wings_root)
+	for k in 2:
+		var side := -1.0 if k == 0 else 1.0
+		var pivot := Node3D.new()
+		pivot.position = Vector3(side * 0.17, 0.05, 0.1)
+		wings_root.add_child(pivot)
+		wing_pivots.append(pivot)
+		var arm := BoxMesh.new()
+		arm.size = Vector3(0.05, 0.03, 1.0)
+		_mesh(arm, _material(Color(0.35, 0.28, 0.22)), Vector3(0, 0, -0.5), pivot)
+		for f in 9:
+			var at := 0.1 + f * 0.1
+			var length := 0.42 - f * 0.025
+			var feather := BoxMesh.new()
+			feather.size = Vector3(length, 0.012, 0.13)
+			var tint := Color(0.97, 0.97, 1.0).lerp(Color(0.5, 0.65, 0.95), f / 8.0)
+			var node := _mesh(feather, _material(tint), Vector3(side * length / 2.0 + side * 0.01, 0, -at), pivot)
+			node.rotation.y = side * (0.12 + f * 0.015)
+		# local +X is the trailing edge on the right wing only after looking_at, so mirror the left one
+		pivot.set_meta("side", side)
+
+func _wing_mode_now() -> String:
+	if not wings_on:
+		return "off"
+	if wing_force != "":
+		return wing_force
+	var wrap := false
+	var stow := false
+	for i in 2:
+		if grips[i] > 0.6 and trigger[i] > 0.6:
+			wrap = true
+		elif grips[i] > 0.6:
+			stow = true
+	return "wrap" if wrap else ("stow" if stow else "spread")
+
+func _wings_frame(delta: float) -> void:
+	wing_mode = _wing_mode_now()
+	wings_root.visible = wings_on
+	if not wings_on:
+		wing_flap = 0.0
+		return
+	var back := camera.global_basis.z
+	back.y = 0.0
+	back = back.normalized() if back.length() > 0.01 else Vector3.BACK
+	wings_root.global_position = chest.global_position + Vector3(0, 0.1, 0)
+	wings_root.global_basis = Basis(Vector3.UP, atan2(back.x, back.z))
+	var head := camera.global_position
+	var seen := 0
+	var down := 0.0
+	var rel: Array = [Vector3.ZERO, Vector3.ZERO]
+	for i in 2:
+		if hands[i].visible:
+			seen += 1
+			rel[i] = hands[i].global_position - head
+			if wing_last_rel[i] != null:
+				down += maxf(0.0, -((rel[i] as Vector3).y - (wing_last_rel[i] as Vector3).y) / maxf(delta, 0.001))
+			wing_last_rel[i] = rel[i]
+		else:
+			wing_last_rel[i] = null
+	wing_flap = down / 2.0 if seen == 2 else 0.0
+	if seen == 2:
+		wing_spread = clampf(hands[0].global_position.distance_to(hands[1].global_position) / 1.3, 0.2, 1.0)
+		wing_bank = clampf((hands[0].global_position.y - hands[1].global_position.y) / 0.45, -1.0, 1.0)
+	else:
+		wing_spread = 0.6
+		wing_bank = 0.0
+	var follow := 1.0 - exp(-(14.0 if wing_mode == "spread" else 8.0) * delta)
+	for k in 2:
+		var pivot: Node3D = wing_pivots[k]
+		var side: float = pivot.get_meta("side")
+		var local_dir := Vector3(side, 0.1, 0.25)
+		var span := 1.0
+		var width := 1.0
+		var up := Vector3.UP
+		match wing_mode:
+			"spread":
+				if hands[k].visible:
+					var world_dir := hands[k].global_position - pivot.global_position
+					span = clampf(world_dir.length() * 1.15, 0.5, 1.9)
+					local_dir = wings_root.global_basis.inverse() * world_dir.normalized()
+			"stow":
+				local_dir = Vector3(side * 0.22, -0.9, 0.35)
+				span = 0.6
+				up = Vector3.BACK
+			"wrap":
+				local_dir = Vector3(-side * 0.75, -0.5, -0.55)
+				span = 1.0
+				width = 2.1
+		var rot := Basis.looking_at(local_dir.normalized(), up if absf(local_dir.normalized().y) < 0.95 else Vector3.BACK)
+		pivot.quaternion = pivot.quaternion.slerp(rot.get_rotation_quaternion(), follow)
+		pivot.scale = pivot.scale.lerp(Vector3(width, 1.0, span), follow)
+	# the boost rings
+	if area == Area.SKYLANDS:
+		ring_cool -= delta
+		if ring_cool <= 0.0:
+			for r in sky_rings:
+				var offset: Vector3 = head - (SKYLANDS_AT + (r.at as Vector3))
+				if offset.length() < 2.6 and absf(offset.dot(r.axis)) < 1.2:
+					var heading: Vector3 = -camera.global_basis.z
+					player.velocity = heading * maxf(player.velocity.length(), 20.0)
+					ring_cool = 1.0
+					_play("click", head)
+					_buzz(0, 0.8, 0.15)
+					_buzz(1, 0.8, 0.15)
+
+# the glide: speed becomes lift, flapping climbs, dives gain speed, hand heights bank, updrafts lift
+func _glide(delta: float) -> void:
+	var v := player.velocity
+	var fwd := -camera.global_basis.z
+	var speed := v.length()
+	var spread := wing_spread
+	var glide_dir := (fwd + Vector3.DOWN * 0.12).normalized()
+	if speed > 1.5:
+		var steer := 1.0 - exp(-1.6 * spread * minf(speed / 8.0, 1.0) * delta)
+		v = v.normalized().slerp(glide_dir, steer) * speed
+	var lift := clampf(speed / 9.0, 0.0, 1.0) * spread
+	v.y -= GRAVITY * delta * (1.0 - 0.92 * lift)
+	if speed > 2.0:
+		var heading := v.normalized()
+		v += heading * maxf(0.0, -glide_dir.y) * 7.0 * spread * delta
+		v -= heading * maxf(0.0, fwd.y) * 6.0 * delta
+	if wing_flap > 0.8:
+		var flat := Vector3(fwd.x, 0.0, fwd.z)
+		flat = flat.normalized() if flat.length() > 0.01 else Vector3.ZERO
+		v += (Vector3.UP * 0.75 + flat * 0.5) * minf(wing_flap, 5.0) * 4.5 * spread * delta
+	v = v.rotated(Vector3.UP, -wing_bank * 1.2 * delta * clampf(speed / 6.0, 0.0, 1.0))
+	for t in thermals:
+		var base: Vector3 = (t[0] as Vector3) + SKYLANDS_AT * 0.0
+		var head := camera.global_position - SKYLANDS_AT
+		if Vector2(head.x - base.x, head.z - base.z).length() < float(t[1]) and head.y > base.y and head.y < base.y + float(t[2]):
+			v.y += 16.0 * delta
+			v.y = minf(v.y, 9.0)
+	v *= exp(-(0.05 + 0.3 * (1.0 - spread)) * delta)
+	v = v.limit_length(24.0)
+	v.y = clampf(v.y, -30.0, 14.0)
+	player.velocity = v
 
 # ---------- free food and goodies in the mall ----------
 

@@ -61,6 +61,83 @@ func run() -> void:
 	views["monster"] = [Vector3(game.CAVE_AT.x - 12.0, game.MINE_Y + 2.2, 38.0), Vector3(game.CAVE_AT.x - 12.0, game.MINE_Y + 2.5, 26.0)]
 	views["menu"] = [game.MENU_AT + Vector3(0, 1.0, 0.2), game.MENU_AT + Vector3(0, 0.95, -1.1)]
 	views["colour"] = [game.MENU_AT + Vector3(0, 1.0, 0.2), game.MENU_AT + Vector3(0, 0.95, -1.1)]
+	# wake up some lab PCs, sign in and open a few apps
+	game.developer = true
+	game._teleport(game.SCHOOL_AT + Vector3(-31.0, 0.75, -19.5))
+	for i in 40:
+		await physics_frame
+	for k in [0, 1, 4, 5]:
+		var d = game.lab_pcs[k].desk
+		d.build()
+		d.power_on()
+		d.tick(4.0)
+		d.click_at(Vector2(640, 300))
+		d.click_at(Vector2(640, 476))
+	var d0 = game.lab_pcs[0].desk
+	d0.open_app("explorer", ["Documents"])
+	d0.open_app("calc")
+	var d1 = game.lab_pcs[1].desk
+	d1.open_app("paint")
+	d1._toggle_start()
+	var d4 = game.lab_pcs[4].desk
+	d4.open_app("edge")
+	d4.open_app("settings")
+	d4._set_dark(true)
+	var d5 = game.lab_pcs[5].desk
+	d5.open_app("mines")
+	d5.open_app("terminal")
+	var lab := game.SCHOOL_AT
+	var scenes := {
+		"school_lab": [lab + Vector3(-38.0, 2.4, -5.0), lab + Vector3(-22.0, 1.2, -18.0)],
+		"school_screen": [lab + Vector3(-34.0, 1.2, -21.0), lab + Vector3(-34.0, 1.12, -22.0)],
+		"school_screen2": [lab + Vector3(-28.0, 1.2, -21.0), lab + Vector3(-28.0, 1.12, -22.0)],
+		"school_screen3": [lab + Vector3(-34.0, 1.2, -17.0), lab + Vector3(-34.0, 1.12, -18.0)],
+		"school_screen4": [lab + Vector3(-28.0, 1.2, -17.0), lab + Vector3(-28.0, 1.12, -18.0)],
+		"school_hall": [lab + Vector3(-36.0, 1.7, 0.0), lab + Vector3(10.0, 1.6, 0.0)],
+		"school_gym": [lab + Vector3(14.0, 2.5, 5.0), lab + Vector3(34.0, 1.8, 16.0)],
+		"school_cafe": [lab + Vector3(-16.0, 2.2, 5.0), lab + Vector3(-30.0, 1.2, 16.0)],
+		"school_library": [lab + Vector3(-12.0, 2.2, 5.0), lab + Vector3(0.0, 1.2, 16.0)],
+	}
+	var sky := game.SKYLANDS_AT
+	scenes["sky_spawn"] = [sky + Vector3(0, 3.0, 12.0), sky + Vector3(-20.0, 8.0, -40.0)]
+	scenes["sky_islands"] = [sky + Vector3(0, 30.0, 40.0), sky + Vector3(0, 25.0, -90.0)]
+	scenes["sky_summit"] = [sky + Vector3(0, 75.0, -110.0), sky + Vector3(0, 58.0, -150.0)]
+	game._mod("wings")
+	game.wing_force = "spread"
+	scenes["sky_wings"] = [Vector3.ZERO, Vector3.ZERO]
+	for title in scenes:
+		if title == "sky_wings":
+			continue
+		var p0: Vector3 = scenes[title][0]
+		game._teleport(p0 + Vector3(0, -1.0, 0) if p0.y < 2.0 else p0)
+		for i in 4:
+			await physics_frame
+		camera.position = scenes[title][0]
+		camera.look_at(scenes[title][1])
+		camera.make_current()
+		for i in 25:
+			await process_frame
+		root.get_texture().get_image().save_png("res://shots/%s.png" % title)
+	# the wings seen from behind and from the side, open, stowed and wrapped
+	game._teleport(sky + Vector3(0, 0.75, 0))
+	for i in 10:
+		await physics_frame
+	for mode in ["spread", "stow", "wrap"]:
+		game.wing_force = mode
+		for i in 50:
+			await physics_frame
+		var body: Vector3 = game.chest.global_position
+		camera.position = body + Vector3(0, 0.5, 2.4)
+		camera.look_at(body + Vector3(0, 0.1, 0))
+		camera.make_current()
+		for i in 10:
+			await process_frame
+		root.get_texture().get_image().save_png("res://shots/wings_%s.png" % mode)
+	game.wing_force = ""
+	game._mod("wings")
+	game._teleport(game.STUMP_AT + Vector3(0, game.HIGH + 0.75, 0))
+	for i in 20:
+		await physics_frame
 	for title in views:
 		game._show_menu("colour" if title == "colour" else "title")
 		camera.position = views[title][0]
