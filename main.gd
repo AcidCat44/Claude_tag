@@ -5879,7 +5879,6 @@ func _build_camera() -> void:
 	_mesh(quad, glass, Vector3(0, 0, 0.0505), cam_node)
 	cam_label = _text("", Vector3(0, 0.15, 0.0), cam_node, 0.0016)
 	_layers(cam_node, 4)
-	camera.cull_mask = 0xFFFFF & ~2
 	# the head the camera sees you with
 	cam_head = Node3D.new()
 	cam_head.visible = false
@@ -5897,6 +5896,7 @@ func _toggle_camera() -> void:
 	cam_head.visible = cam_on and cam_mode != 3
 	cam_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if cam_on else SubViewport.UPDATE_DISABLED
 	cam_held = -1
+	camera.cull_mask = (0xFFFFF & ~2) if cam_on else 0xFFFFF
 	if cam_on:
 		_camera_bring()
 		cam_eye.global_transform = cam_node.global_transform
