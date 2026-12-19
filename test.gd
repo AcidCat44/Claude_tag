@@ -579,6 +579,8 @@ func run() -> void:
 	var s_first: Dictionary = game.lab_pcs[0]
 	game._teleport(game.SCHOOL_AT + Vector3(-34.0, 0.75, -20.6))
 	await ticks(30)
+	game._lab_frame(0.016)
+	print("lab debug: area=%s built=%s phase=%s dist=%.2f auto=%s" % [game.area, s_first.desk.built, s_first.desk.phase, game.camera.global_position.distance_to(s_first.screen.global_position), s_first.auto])
 	var s_desk = s_first.desk
 	expect(s_desk.built and s_desk.phase != "off", "a PC wakes up when you walk up to it (%s)" % s_desk.phase)
 	s_desk.tick(4.0)
