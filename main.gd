@@ -5634,7 +5634,7 @@ func _glide(delta: float) -> void:
 	var fwd := -camera.global_basis.z
 	var speed := v.length()
 	var spread := wing_spread
-	var glide_dir := (fwd + Vector3.DOWN * 0.12).normalized()
+	var glide_dir := (fwd + Vector3.DOWN * 0.08).normalized()
 	if speed > 1.5:
 		var steer := 1.0 - exp(-1.6 * spread * minf(speed / 8.0, 1.0) * delta)
 		v = v.normalized().slerp(glide_dir, steer) * speed

@@ -618,7 +618,7 @@ func run() -> void:
 	var s_head: Vector3 = game.camera.global_position
 	var s_screen: Vector3 = s_first.screen.global_position
 	var s_way := (s_screen - s_head).normalized()
-	game.lab_ray = [{"from": s_head, "way": s_way, "pulled": false}, {"from": s_head, "s_way": Vector3.UP, "pulled": false}]
+	game.lab_ray = [{"from": s_head, "way": s_way, "pulled": false}, {"from": s_head, "way": Vector3.UP, "pulled": false}]
 	await ticks(3)
 	expect(game.lab_aim[0] == 0 and s_desk.cursor.visible, "the laser finds the monitor")
 	game.lab_ray = []
@@ -645,7 +645,7 @@ func run() -> void:
 	await ticks(144)
 	var s_drop: float = s_y0 - game.camera.global_position.y
 	var s_flown: float = s_z0 - game.camera.global_position.z
-	print("wings: s_drop %.1f m while flying %.1f m in 2 s" % [s_drop, s_flown])
+	print("wings: dropped %.1f m while flying %.1f m in 2 s" % [s_drop, s_flown])
 	expect(s_drop < 8.0 and s_flown > 15.0, "wings glide instead of falling")
 	game._mod("wings")
 	game._teleport(game.SKYLANDS_AT + Vector3(0, 60, 0))
