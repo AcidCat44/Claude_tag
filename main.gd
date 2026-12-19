@@ -5932,7 +5932,7 @@ func _camera_frame(delta: float) -> void:
 	if cam_held >= 0:
 		var hand := hands[cam_held]
 		cam_node.global_transform = Transform3D(hand.global_basis.orthonormalized(), hand.global_position + hand.global_basis * Vector3(0, 0.02, -0.1))
-		var pulled := trigger[cam_held] > 0.6
+		var pulled: bool = trigger[cam_held] > 0.6
 		if pulled and not cam_trig:
 			cam_mode = (cam_mode + 1) % CAM_MODES.size()
 			cam_head.visible = cam_mode != 3
