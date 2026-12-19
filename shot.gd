@@ -86,7 +86,7 @@ func run() -> void:
 	var d5 = game.lab_pcs[5].desk
 	d5.open_app("mines")
 	d5.open_app("terminal")
-	var lab := game.SCHOOL_AT
+	var lab: Vector3 = game.SCHOOL_AT
 	var scenes := {
 		"school_lab": [lab + Vector3(-38.0, 2.4, -5.0), lab + Vector3(-22.0, 1.2, -18.0)],
 		"school_screen": [lab + Vector3(-34.0, 1.2, -21.0), lab + Vector3(-34.0, 1.12, -22.0)],
@@ -98,7 +98,7 @@ func run() -> void:
 		"school_cafe": [lab + Vector3(-16.0, 2.2, 5.0), lab + Vector3(-30.0, 1.2, 16.0)],
 		"school_library": [lab + Vector3(-12.0, 2.2, 5.0), lab + Vector3(0.0, 1.2, 16.0)],
 	}
-	var sky := game.SKYLANDS_AT
+	var sky: Vector3 = game.SKYLANDS_AT
 	scenes["sky_spawn"] = [sky + Vector3(0, 3.0, 12.0), sky + Vector3(-20.0, 8.0, -40.0)]
 	scenes["sky_islands"] = [sky + Vector3(0, 30.0, 40.0), sky + Vector3(0, 25.0, -90.0)]
 	scenes["sky_summit"] = [sky + Vector3(0, 75.0, -110.0), sky + Vector3(0, 58.0, -150.0)]
