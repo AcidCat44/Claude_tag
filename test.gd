@@ -572,6 +572,7 @@ func run() -> void:
 	expect(got.any(func(m): return m.t == "state"), "they receive your movements")
 
 	# ---- the school and its Windows 11 style PCs
+	game.test_hands = []
 	game._press("goto", "school")
 	await ticks(20)
 	expect(game.area == game.Area.SCHOOL and game._in_bounds(game.camera.global_position), "the school map opens in bounds")
@@ -579,6 +580,7 @@ func run() -> void:
 	var s_first: Dictionary = game.lab_pcs[0]
 	game._teleport(game.SCHOOL_AT + Vector3(-34.0, 0.75, -20.6))
 	await ticks(30)
+	s_first.auto = true
 	game._lab_frame(0.016)
 	print("lab debug: area=%s built=%s phase=%s dist=%.2f auto=%s" % [game.area, s_first.desk.built, s_first.desk.phase, game.camera.global_position.distance_to(s_first.screen.global_position), s_first.auto])
 	var s_desk = s_first.desk
