@@ -579,7 +579,7 @@ func run() -> void:
 	var s_first: Dictionary = game.lab_pcs[0]
 	game._teleport(game.SCHOOL_AT + Vector3(-34.0, 0.75, -20.6))
 	await ticks(30)
-	var s_desk = s_first.s_desk
+	var s_desk = s_first.desk
 	expect(s_desk.built and s_desk.phase != "off", "a PC wakes up when you walk up to it (%s)" % s_desk.phase)
 	s_desk.tick(4.0)
 	expect(s_desk.phase == "lock", "the PC boots to the lock screen (%s)" % s_desk.phase)
@@ -619,7 +619,7 @@ func run() -> void:
 	expect(game.lab_aim[0] == 0 and s_desk.cursor.visible, "the laser finds the monitor")
 	game.lab_ray = []
 	await ticks(3)
-	var s_second = game.lab_pcs[1].s_desk
+	var s_second = game.lab_pcs[1].desk
 	s_second.build()
 	expect((s_second._folder_at(["Desktop"])["c"] as Dictionary).has("New folder"), "the network drive is shared by every PC")
 	s_desk.power_toggle()
