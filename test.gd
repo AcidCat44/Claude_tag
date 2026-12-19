@@ -598,14 +598,14 @@ func run() -> void:
 	s_desk._toggle_start()
 	expect(s_desk.start_panel.visible, "the start menu opens")
 	s_desk._start_filter()
-	s_desk.start_search.text = "s_calc"
+	s_desk.start_search.text = "calc"
 	s_desk._start_filter()
 	expect(s_desk.start_results.get_child_count() >= 1, "start menu search finds Calculator")
 	s_desk._close_popups()
 	# the calculator really calculates
 	var s_calc: Dictionary = {}
 	for w in s_desk.windows:
-		if w.app == "s_calc":
+		if w.app == "calc":
 			s_calc = w
 	for k in ["1", "2", "x", "3", "="]:
 		s_calc.state.press.call(k)
@@ -618,7 +618,7 @@ func run() -> void:
 	var s_head: Vector3 = game.camera.global_position
 	var s_screen: Vector3 = s_first.screen.global_position
 	var s_way := (s_screen - s_head).normalized()
-	game.lab_ray = [{"from": s_head, "s_way": s_way, "pulled": false}, {"from": s_head, "s_way": Vector3.UP, "pulled": false}]
+	game.lab_ray = [{"from": s_head, "way": s_way, "pulled": false}, {"from": s_head, "s_way": Vector3.UP, "pulled": false}]
 	await ticks(3)
 	expect(game.lab_aim[0] == 0 and s_desk.cursor.visible, "the laser finds the monitor")
 	game.lab_ray = []
