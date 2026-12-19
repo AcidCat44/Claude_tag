@@ -655,12 +655,39 @@ func run() -> void:
 	var s_drop2: float = s_y0 - game.camera.global_position.y
 	expect(s_drop2 > s_drop * 2.0, "without wings you drop much faster (%.1f m)" % s_drop2)
 	game._mod("wings")
+	# flapping with no forward speed climbs: the hands go down, the cat goes up
+	game.wing_force = "spread"
+	game._teleport(game.SKYLANDS_AT + Vector3(0, 60, 0))
+	game.player.velocity = Vector3.ZERO
+	var s_up := -99.0
+	for stroke in 3:
+		for step in 12:
+			var h := 0.35 - step * 0.05
+			game.test_hands = [Vector3(-1.0, h, -0.2), Vector3(1.0, h, -0.2)]
+			await ticks(1)
+			s_up = maxf(s_up, game.player.velocity.y)
+		for step in 8:
+			var h2 := -0.25 + step * 0.075
+			game.test_hands = [Vector3(-1.0, h2, -0.2), Vector3(1.0, h2, -0.2)]
+			await ticks(1)
+	game.test_hands = []
+	print("flap: best upward speed %.1f m/s" % s_up)
+	expect(s_up > 1.5, "flapping the wings lifts you (%.1f m/s up)" % s_up)
+	game.test_hands = [Vector3(-1.0, 0.1, -0.2), Vector3(1.0, 0.1, -0.2)]
+	game.wing_force = "spread"
+	await ticks(40)
+	var open_rig: Dictionary = game.wing_rigs[0]
+	var open_reach: float = (open_rig.pose[0] as Vector3).distance_to(open_rig.pose[6])
+	expect(open_rig.bones.size() == 6 and (open_rig.pose[2] as Vector3).distance_to(open_rig.pose[3]) > 0.1, "each wing has six bones")
+	game.test_hands = []
 	game.wing_force = "stow"
 	await ticks(60)
-	var s_stowed: float = game.wing_pivots[0].scale.z
+	var s_stowed: float = (open_rig.pose[0] as Vector3).distance_to(open_rig.pose[6])
 	game.wing_force = "wrap"
 	await ticks(60)
-	expect(game.wing_pivots[0].scale.x > 1.5 and s_stowed < 0.8, "wings fold on the back, then wrap round you (%.2f, %.2f)" % [s_stowed, game.wing_pivots[0].scale.x])
+	var s_high: float = (open_rig.pose[6] as Vector3).y - (open_rig.pose[0] as Vector3).y
+	expect(s_stowed < open_reach * 0.7, "stowed wings fold in (%.2f against %.2f)" % [s_stowed, open_reach])
+	expect(s_high > 0.9 and (open_rig.cloak[0] as Node3D).scale.y > 0.8, "wrapped wings rise behind you with feathers draped round the front (%.2f m up)" % s_high)
 	game.wing_force = ""
 	game._mod("wings")
 	game._teleport(game.SKYLANDS_AT + Vector3(0, -100, 0))

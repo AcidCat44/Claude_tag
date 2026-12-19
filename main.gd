@@ -265,10 +265,17 @@ var lab_beam := [false, false]
 var thermals: Array = []
 var sky_rings: Array = []
 var ring_cool := 0.0
+var flap_cool := 0.0
+var flap_dist := 0.0
+var wing_g := false
+var wing_t := false
+var wing_prev := "off"
+const WING_BONES := 6
 # wings
 var wings_on := false
 var wings_root: Node3D
-var wing_pivots: Array = []
+var wing_rigs: Array = []
+var wing_stroke := 0.0
 var wing_mode := "off"
 var wing_force := ""                 # only used by test.gd
 var wing_flap := 0.0
@@ -1033,6 +1040,7 @@ func _make_sounds() -> void:
 		"munch": _noise(0.18, 0.35, 140.0),
 		"scream": _scream(),
 		"startup": _chime(),
+		"flap": _flap(),
 		"brick": _noise(0.08, 0.5, 260.0),
 	}
 
@@ -1058,6 +1066,27 @@ func _scream() -> AudioStreamWAV:
 		var envelope := 1.0 if s < 1.1 else pow(1.0 - (s - 1.1) / 0.6, 1.5)
 		var sample := clampf((voice * 0.75 * envelope + boom) * 0.9, -1.0, 1.0)
 		data.encode_s16(i * 2, int(sample * 32000))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.data = data
+	return wav
+
+# a feathery whoosh with a soft thump: the sound of one wing beat
+func _flap() -> AudioStreamWAV:
+	var rate := 22050
+	var count := int(0.38 * rate)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var low := 0.0
+	for i in count:
+		var t := float(i) / rate
+		var open := 0.04 + 0.28 * clampf(t / 0.2, 0.0, 1.0)
+		low = lerpf(low, randf_range(-1.0, 1.0), open)
+		var air := low * sin(PI * clampf(t / 0.34, 0.0, 1.0)) * 1.3
+		var thump := sin(TAU * (95.0 - t * 90.0) * t) * exp(-t * 18.0) * 0.55
+		var flutter := 0.75 + 0.25 * sin(TAU * 38.0 * t)
+		data.encode_s16(i * 2, int(clampf(air * flutter + thump, -1.0, 1.0) * 28000))
 	var wav := AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
 	wav.mix_rate = rate
@@ -2972,7 +3001,7 @@ func _move_player(delta: float) -> void:
 				player.velocity.y -= GRAVITY * delta * 0.4
 			player.velocity = player.velocity.limit_length(6.0)
 			recent.clear()
-		elif wings_on and wing_mode == "spread" and (not player.is_on_floor() or wing_flap > 1.5):
+		elif wings_on and wing_mode == "spread" and (not player.is_on_floor() or wing_flap > 1.0):
 			_glide(delta)
 		elif fly and controllers[1].get_float("trigger") > 0.5:
 			player.velocity = -camera.global_basis.z * 8.0
@@ -5519,50 +5548,138 @@ func _build_skylands() -> void:
 	build_root = self
 
 # ---------- WINGS: toggle on the mod menu, work in every map ----------
+# Each wing has a shoulder, an elbow and a wrist, three bones with feathers on them.
+#   spread: the wing follows your hand and bends like a bird's wing when you flap
+#   stow  (grip): folded on your back
+#   wrap  (grip + trigger): raised behind you like an angel statue, feathers draping round the front
 
 func _build_wings() -> void:
 	wings_root = Node3D.new()
 	wings_root.visible = false
 	add_child(wings_root)
+	wing_rigs.clear()
+	var bone_colour := Color(0.62, 0.55, 0.45)
 	for k in 2:
 		var side := -1.0 if k == 0 else 1.0
-		var pivot := Node3D.new()
-		pivot.position = Vector3(side * 0.17, 0.05, 0.1)
-		wings_root.add_child(pivot)
-		wing_pivots.append(pivot)
-		var arm := BoxMesh.new()
-		arm.size = Vector3(0.05, 0.03, 1.0)
-		_mesh(arm, _material(Color(0.35, 0.28, 0.22)), Vector3(0, 0, -0.5), pivot)
-		for f in 9:
-			var at := 0.1 + f * 0.1
-			var length := 0.42 - f * 0.025
-			var feather := BoxMesh.new()
-			feather.size = Vector3(length, 0.012, 0.13)
-			var tint := Color(0.97, 0.97, 1.0).lerp(Color(0.5, 0.65, 0.95), f / 8.0)
-			var node := _mesh(feather, _material(tint), Vector3(side * length / 2.0 + side * 0.01, 0, -at), pivot)
-			node.rotation.y = side * (0.12 + f * 0.015)
-		# local +X is the trailing edge on the right wing only after looking_at, so mirror the left one
-		pivot.set_meta("side", side)
+		var rig := {"side": side, "bones": [], "joints": [], "feathers": [], "cloak": [], "pose": [], "sticks": []}
+		for b in WING_BONES:
+			var bone := Node3D.new()
+			wings_root.add_child(bone)
+			rig.bones.append(bone)
+			var stick := _mesh(BoxMesh.new(), _material(bone_colour), Vector3(0, 0, -0.5), bone)
+			(stick.mesh as BoxMesh).size = Vector3(0.04, 0.03, 1.0)
+			rig.sticks.append(stick)
+			var knob := _ball(0.04, _material(bone_colour.darkened(0.2)), Vector3.ZERO, wings_root)
+			rig.joints.append(knob)
+			# feathers: short coverts near the shoulder, longer and longer towards the hand
+			var count: int = [3, 4, 4, 5, 5, 6][b]
+			var grow: float = float(b) / (WING_BONES - 1)
+			for f in count:
+				var frac: float = 0.1 + 0.85 * float(f) / maxf(count - 1, 1)
+				var length: float = 0.16 + grow * 0.5 + f * 0.015
+				var tint := Color(0.98, 0.96, 0.9).lerp(Color(0.8, 0.84, 0.95), grow * 0.8 + f * 0.02)
+				var blade := BoxMesh.new()
+				blade.size = Vector3(length, 0.012, 0.1)
+				var feather := _mesh(blade, _material(tint), Vector3(side * length / 2.0, 0, -frac), bone)
+				rig.feathers.append({"node": feather, "bone": b, "frac": frac, "length": length, "fan": 0.03 + grow * 0.04 + f * 0.012, "grow": grow})
+		# the cloak: long feathers that hang from the shoulder round the front in the wrap pose
+		for c in 8:
+			var a := 0.15 + c * 0.14
+			var blade2 := BoxMesh.new()
+			blade2.size = Vector3(0.1, 0.95, 0.015)
+			var cloak := _mesh(blade2, _material(Color(0.98, 0.96, 0.9).lerp(Color(0.85, 0.88, 0.97), c / 8.0)), Vector3.ZERO, wings_root)
+			cloak.set_meta("angle", a)
+			cloak.scale = Vector3(1, 0.01, 1)
+			rig.cloak.append(cloak)
+		for j in WING_BONES + 1:
+			rig.pose.append(Vector3(side * 0.17, 0.05, 0.1))
+		wing_rigs.append(rig)
 
 func _wing_mode_now() -> String:
 	if not wings_on:
 		return "off"
 	if wing_force != "":
 		return wing_force
-	var wrap := false
-	var stow := false
+	# grip on either hand stows the wings, a trigger on either hand as well wraps them.
+	# Pressing is a bit firmer than letting go, so the pose does not flicker
+	var g := 0.0
+	var t := 0.0
 	for i in 2:
-		if grips[i] > 0.6 and trigger[i] > 0.6:
-			wrap = true
-		elif grips[i] > 0.6:
-			stow = true
-	return "wrap" if wrap else ("stow" if stow else "spread")
+		if hands[i].visible:
+			g = maxf(g, grips[i])
+			t = maxf(t, trigger[i])
+	wing_g = g > (0.35 if wing_g else 0.6)
+	wing_t = t > (0.35 if wing_t else 0.6)
+	if wing_g and wing_t:
+		return "wrap"
+	return "stow" if wing_g else "spread"
+
+# a smooth curve through the four key joints, cut into WING_BONES pieces
+func _wing_curve(key: Array) -> Array:
+	var out := []
+	for i in WING_BONES + 1:
+		var t := float(i) / WING_BONES * 3.0
+		var seg := mini(int(t), 2)
+		var u := t - seg
+		var p0: Vector3 = key[maxi(seg - 1, 0)]
+		var p1: Vector3 = key[seg]
+		var p2: Vector3 = key[seg + 1]
+		var p3: Vector3 = key[mini(seg + 2, 3)]
+		out.append(0.5 * (2.0 * p1 + (p2 - p0) * u + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u * u + (3.0 * p1 - p0 - 3.0 * p2 + p3) * u * u * u))
+	return out
+
+func _bone_basis(dir: Vector3, trail: Vector3, side: float) -> Basis:
+	var z := -dir.normalized()
+	var t := trail - z * trail.dot(z)
+	if t.length() < 0.01:
+		t = Vector3.UP - z * z.y
+	var x := t.normalized() * (1.0 if side > 0.0 else -1.0)
+	var y := z.cross(x)
+	return Basis(x, y, z)
+
+# the shoulder, elbow, wrist and tip of one wing, in the space of wings_root
+func _wing_joints(k: int, side: float, bend: float) -> Dictionary:
+	var shoulder := Vector3(side * 0.17, 0.05, 0.1)
+	var elbow := shoulder
+	var wrist := shoulder
+	var tip := shoulder
+	var trail := Vector3.BACK
+	match wing_mode:
+		"stow":
+			elbow = shoulder + Vector3(side * 0.16, -0.05, 0.32)
+			wrist = elbow + Vector3(side * 0.08, -0.38, 0.06)
+			tip = wrist + Vector3(-side * 0.04, -0.42, 0.04)
+			trail = Vector3(0, -1, 0.2)
+		"wrap":
+			elbow = shoulder + Vector3(side * 0.3, 0.42, 0.2)
+			wrist = shoulder + Vector3(side * 0.52, 0.86, 0.12)
+			tip = shoulder + Vector3(side * 0.62, 1.2, -0.02)
+			trail = Vector3(-side * 0.2, -1.0, -0.35)
+		_:
+			var reach := Vector3(side * 1.0, 0.1, 0.25)
+			var span := 1.15
+			if hands[k].visible:
+				var world_dir := hands[k].global_position - (wings_root.global_position + wings_root.global_basis * shoulder)
+				reach = wings_root.global_basis.inverse() * world_dir
+				span = clampf(reach.length(), 0.5, 1.9)
+				reach = reach.normalized()
+			else:
+				reach = reach.normalized()
+			tip = shoulder + reach * span * 1.12
+			var arch := Vector3(0, 1.0, 0.35).normalized()
+			var lift := span * (0.16 + bend)
+			elbow = shoulder + reach * span * 0.36 + arch * lift * 0.9
+			wrist = shoulder + reach * span * 0.72 + arch * lift * 0.7
+			trail = Vector3(0, -0.15, 1.0)
+	return {"pts": [shoulder, elbow, wrist, tip], "trail": trail}
 
 func _wings_frame(delta: float) -> void:
 	wing_mode = _wing_mode_now()
 	wings_root.visible = wings_on
 	if not wings_on:
 		wing_flap = 0.0
+		wing_stroke = 0.0
+		wing_prev = "off"
 		return
 	var back := camera.global_basis.z
 	back.y = 0.0
@@ -5571,49 +5688,89 @@ func _wings_frame(delta: float) -> void:
 	wings_root.global_basis = Basis(Vector3.UP, atan2(back.x, back.z))
 	var head := camera.global_position
 	var seen := 0
-	var down := 0.0
-	var rel: Array = [Vector3.ZERO, Vector3.ZERO]
+	var drop := 0.0
+	var bends := [0.0, 0.0]
+	var hand_speed := [0.0, 0.0]
 	for i in 2:
 		if hands[i].visible:
 			seen += 1
-			rel[i] = hands[i].global_position - head
+			var rel := hands[i].global_position - head
 			if wing_last_rel[i] != null:
-				down += maxf(0.0, -((rel[i] as Vector3).y - (wing_last_rel[i] as Vector3).y) / maxf(delta, 0.001))
-			wing_last_rel[i] = rel[i]
+				var dy: float = rel.y - (wing_last_rel[i] as Vector3).y
+				drop += maxf(0.0, -dy)
+				hand_speed[i] = maxf(0.0, -dy) / maxf(delta, 0.001)
+				# the wing tip trails behind a fast stroke: bent up on the way down, drooping on the way up
+				bends[i] = clampf(-dy / maxf(delta, 0.001) * 0.06, -0.25, 0.3)
+			wing_last_rel[i] = rel
 		else:
 			wing_last_rel[i] = null
-	wing_flap = down / 2.0 if seen == 2 else 0.0
+	wing_stroke = drop / maxf(seen, 1)
+	if wing_mode != wing_prev:
+		# a soft whump and a pulse when the wings open, fold or wrap
+		if wing_prev != "off":
+			_play("flap", head)
+			_buzz(0, 0.35, 0.1)
+			_buzz(1, 0.35, 0.1)
+		wing_prev = wing_mode
+	if wing_mode == "spread":
+		# each wing beat buzzes the hand that made it, harder when the stroke is fast
+		for i in 2:
+			var hs: float = hand_speed[i]
+			if hs > 0.5:
+				_buzz(i, clampf(hs * 0.22, 0.1, 1.0), 0.05)
+		flap_cool -= delta
+		if wing_stroke > 0.0015:
+			flap_dist += wing_stroke
+		else:
+			flap_dist = maxf(0.0, flap_dist - 0.01)
+		if flap_dist > 0.2 and flap_cool <= 0.0:
+			flap_cool = 0.22
+			flap_dist = 0.0
+			_play("flap", head)
+	wing_flap = lerpf(wing_flap, wing_stroke / maxf(delta, 0.001), 0.5)
 	if seen == 2:
 		wing_spread = clampf(hands[0].global_position.distance_to(hands[1].global_position) / 1.3, 0.2, 1.0)
 		wing_bank = clampf((hands[0].global_position.y - hands[1].global_position.y) / 0.45, -1.0, 1.0)
 	else:
 		wing_spread = 0.6
 		wing_bank = 0.0
-	var follow := 1.0 - exp(-(14.0 if wing_mode == "spread" else 8.0) * delta)
+	var follow := 1.0 - exp(-(16.0 if wing_mode == "spread" else 7.0) * delta)
 	for k in 2:
-		var pivot: Node3D = wing_pivots[k]
-		var side: float = pivot.get_meta("side")
-		var local_dir := Vector3(side, 0.1, 0.25)
-		var span := 1.0
-		var width := 1.0
-		var up := Vector3.UP
-		match wing_mode:
-			"spread":
-				if hands[k].visible:
-					var world_dir := hands[k].global_position - pivot.global_position
-					span = clampf(world_dir.length() * 1.15, 0.5, 1.9)
-					local_dir = wings_root.global_basis.inverse() * world_dir.normalized()
-			"stow":
-				local_dir = Vector3(side * 0.22, -0.9, 0.35)
-				span = 0.6
-				up = Vector3.BACK
-			"wrap":
-				local_dir = Vector3(-side * 0.75, -0.5, -0.55)
-				span = 1.0
-				width = 2.1
-		var rot := Basis.looking_at(local_dir.normalized(), up if absf(local_dir.normalized().y) < 0.95 else Vector3.BACK)
-		pivot.quaternion = pivot.quaternion.slerp(rot.get_rotation_quaternion(), follow)
-		pivot.scale = pivot.scale.lerp(Vector3(width, 1.0, span), follow)
+		var rig: Dictionary = wing_rigs[k]
+		var side: float = rig.side
+		var made := _wing_joints(k, side, bends[k])
+		var goal: Array = _wing_curve(made.pts)
+		var pose: Array = rig.pose
+		# every joint trails a little behind the one before it, so the wing whips like a real one
+		for j in WING_BONES + 1:
+			var lag := 1.0 - exp(-(16.0 if wing_mode == "spread" else 7.0) * (1.0 - 0.09 * j) * delta)
+			pose[j] = (pose[j] as Vector3).lerp(goal[j], lag)
+		for b in WING_BONES:
+			var from: Vector3 = pose[b]
+			var to: Vector3 = pose[b + 1]
+			var bone: Node3D = rig.bones[b]
+			var dist := maxf(from.distance_to(to), 0.05)
+			bone.transform = Transform3D(_bone_basis(to - from, made.trail, side), from)
+			(rig.sticks[b] as MeshInstance3D).scale = Vector3(1, 1, dist)
+			(rig.sticks[b] as MeshInstance3D).position = Vector3(0, 0, -dist / 2.0)
+			(rig.joints[b] as Node3D).position = from
+		for f in rig.feathers:
+			var node: Node3D = f.node
+			var bone_distance := maxf((pose[f.bone] as Vector3).distance_to(pose[f.bone + 1]), 0.05)
+			node.position.z = -bone_distance * f.frac
+			var swing: float = f.fan * side * (0.3 + 0.7 * f.grow)
+			if wing_mode == "stow":
+				swing = side * 0.05
+			node.rotation.y = swing
+		# the cloak hangs round the front only in the wrap pose
+		var want := 1.0 if wing_mode == "wrap" else 0.0
+		for c in rig.cloak:
+			var a: float = c.get_meta("angle")
+			var ring := Vector3(side * cos(a) * 0.3, -0.32, -sin(a) * 0.3 + 0.05)
+			c.position = ring
+			c.rotation = Vector3(0.0, -side * a * 0.8 + (0.0 if side > 0.0 else PI), 0.0)
+			c.rotate_object_local(Vector3.RIGHT, 0.12)
+			c.scale.y = lerpf(c.scale.y, maxf(want, 0.01), follow)
 	# the boost rings
 	if area == Area.SKYLANDS:
 		ring_cool -= delta
@@ -5644,10 +5801,11 @@ func _glide(delta: float) -> void:
 		var heading := v.normalized()
 		v += heading * maxf(0.0, -glide_dir.y) * 7.0 * spread * delta
 		v -= heading * maxf(0.0, fwd.y) * 6.0 * delta
-	if wing_flap > 0.8:
+	if wing_stroke > 0.0015:
 		var flat := Vector3(fwd.x, 0.0, fwd.z)
 		flat = flat.normalized() if flat.length() > 0.01 else Vector3.ZERO
-		v += (Vector3.UP * 0.75 + flat * 0.5) * minf(wing_flap, 5.0) * 4.5 * spread * delta
+		var push := minf(wing_stroke, 0.15) * 9.0 * maxf(spread, 0.5)
+		v += (Vector3.UP * 0.85 + flat * 0.5) * push
 	v = v.rotated(Vector3.UP, -wing_bank * 1.2 * delta * clampf(speed / 6.0, 0.0, 1.0))
 	for t in thermals:
 		var base: Vector3 = (t[0] as Vector3) + SKYLANDS_AT * 0.0
@@ -5655,6 +5813,10 @@ func _glide(delta: float) -> void:
 		if Vector2(head.x - base.x, head.z - base.z).length() < float(t[1]) and head.y > base.y and head.y < base.y + float(t[2]):
 			v.y += 16.0 * delta
 			v.y = minf(v.y, 9.0)
+	if speed > 12.0:
+		var rumble := clampf((speed - 12.0) / 12.0, 0.0, 1.0) * 0.18
+		_buzz(0, rumble, 0.05)
+		_buzz(1, rumble, 0.05)
 	v *= exp(-(0.05 + 0.3 * (1.0 - spread)) * delta)
 	v = v.limit_length(24.0)
 	v.y = clampf(v.y, -30.0, 14.0)
