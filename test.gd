@@ -576,54 +576,54 @@ func run() -> void:
 	await ticks(20)
 	expect(game.area == game.Area.SCHOOL and game._in_bounds(game.camera.global_position), "the school map opens in bounds")
 	expect(game.lab_pcs.size() == 17, "the lab has 17 PCs (%d)" % game.lab_pcs.size())
-	var first: Dictionary = game.lab_pcs[0]
+	var s_first: Dictionary = game.lab_pcs[0]
 	game._teleport(game.SCHOOL_AT + Vector3(-34.0, 0.75, -20.6))
 	await ticks(30)
-	var desk = first.desk
-	expect(desk.built and desk.phase != "off", "a PC wakes up when you walk up to it (%s)" % desk.phase)
-	desk.tick(4.0)
-	expect(desk.phase == "lock", "the PC boots to the lock screen (%s)" % desk.phase)
-	desk.click_at(Vector2(640, 300))
-	expect(desk.phase == "signin", "a click goes to sign in")
-	desk.click_at(Vector2(640, 476))
-	expect(desk.phase == "desktop", "signing in reaches the desktop (%s)" % desk.phase)
-	for app in desk.APPS:
-		desk.open_app(app)
-	expect(desk.windows.size() == desk.APPS.size(), "every app opens (%d of %d)" % [desk.windows.size(), desk.APPS.size()])
-	desk.tick(0.6)
-	desk._toggle_start()
-	expect(desk.start_panel.visible, "the start menu opens")
-	desk._start_filter()
-	desk.start_search.text = "calc"
-	desk._start_filter()
-	expect(desk.start_results.get_child_count() >= 1, "start menu search finds Calculator")
-	desk._close_popups()
+	var s_desk = s_first.s_desk
+	expect(s_desk.built and s_desk.phase != "off", "a PC wakes up when you walk up to it (%s)" % s_desk.phase)
+	s_desk.tick(4.0)
+	expect(s_desk.phase == "lock", "the PC boots to the lock screen (%s)" % s_desk.phase)
+	s_desk.click_at(Vector2(640, 300))
+	expect(s_desk.phase == "signin", "a click goes to sign in")
+	s_desk.click_at(Vector2(640, 476))
+	expect(s_desk.phase == "desktop", "signing in reaches the desktop (%s)" % s_desk.phase)
+	for app in s_desk.APPS:
+		s_desk.open_app(app)
+	expect(s_desk.windows.size() == s_desk.APPS.size(), "every app opens (%d of %d)" % [s_desk.windows.size(), s_desk.APPS.size()])
+	s_desk.tick(0.6)
+	s_desk._toggle_start()
+	expect(s_desk.start_panel.visible, "the start menu opens")
+	s_desk._start_filter()
+	s_desk.start_search.text = "s_calc"
+	s_desk._start_filter()
+	expect(s_desk.start_results.get_child_count() >= 1, "start menu search finds Calculator")
+	s_desk._close_popups()
 	# the calculator really calculates
-	var calc: Dictionary = {}
-	for w in desk.windows:
-		if w.app == "calc":
-			calc = w
+	var s_calc: Dictionary = {}
+	for w in s_desk.windows:
+		if w.app == "s_calc":
+			s_calc = w
 	for k in ["1", "2", "x", "3", "="]:
-		calc.state.press.call(k)
-	expect(calc.state.entry == "36", "12 x 3 = 36 (got %s)" % calc.state.entry)
-	desk._set_dark(true)
-	desk._set_dark(false)
-	desk._desktop_action("folder")
+		s_calc.state.press.call(k)
+	expect(s_calc.state.entry == "36", "12 x 3 = 36 (got %s)" % s_calc.state.entry)
+	s_desk._set_dark(true)
+	s_desk._set_dark(false)
+	s_desk._desktop_action("folder")
 	expect((game.lab_fs["c"]["Desktop"]["c"] as Dictionary).has("New folder"), "right click New folder makes a folder on the desktop")
 	# the laser: aiming at the screen moves the cursor, and the other PCs share the drive
-	var head: Vector3 = game.camera.global_position
-	var screen_at: Vector3 = first.screen.global_position
-	var way := (screen_at - head).normalized()
-	game.lab_ray = [{"from": head, "way": way, "pulled": false}, {"from": head, "way": Vector3.UP, "pulled": false}]
+	var s_head: Vector3 = game.camera.global_position
+	var s_screen: Vector3 = s_first.screen.global_position
+	var s_way := (s_screen - s_head).normalized()
+	game.lab_ray = [{"from": s_head, "s_way": s_way, "pulled": false}, {"from": s_head, "s_way": Vector3.UP, "pulled": false}]
 	await ticks(3)
-	expect(game.lab_aim[0] == 0 and desk.cursor.visible, "the laser finds the monitor")
+	expect(game.lab_aim[0] == 0 and s_desk.cursor.visible, "the laser finds the monitor")
 	game.lab_ray = []
 	await ticks(3)
-	var second = game.lab_pcs[1].desk
-	second.build()
-	expect((second._folder_at(["Desktop"])["c"] as Dictionary).has("New folder"), "the network drive is shared by every PC")
-	desk.power_toggle()
-	expect(desk.phase == "off", "the monitor power button turns it off")
+	var s_second = game.lab_pcs[1].s_desk
+	s_second.build()
+	expect((s_second._folder_at(["Desktop"])["c"] as Dictionary).has("New folder"), "the network drive is shared by every PC")
+	s_desk.power_toggle()
+	expect(s_desk.phase == "off", "the monitor power button turns it off")
 	# ---- the sky and the wings
 	game.developer = true
 	game._press("goto", "sky")
@@ -636,27 +636,27 @@ func run() -> void:
 	game.wing_spread = 1.0
 	game._teleport(game.SKYLANDS_AT + Vector3(0, 60, 0))
 	game.player.velocity = Vector3(0, 0, -12)
-	var start_y: float = game.camera.global_position.y
-	var start_z: float = game.camera.global_position.z
+	var s_y0: float = game.camera.global_position.y
+	var s_z0: float = game.camera.global_position.z
 	await ticks(144)
-	var dropped: float = start_y - game.camera.global_position.y
-	var flown: float = start_z - game.camera.global_position.z
-	print("wings: dropped %.1f m while flying %.1f m in 2 s" % [dropped, flown])
-	expect(dropped < 8.0 and flown > 15.0, "wings glide instead of falling")
+	var s_drop: float = s_y0 - game.camera.global_position.y
+	var s_flown: float = s_z0 - game.camera.global_position.z
+	print("wings: s_drop %.1f m while flying %.1f m in 2 s" % [s_drop, s_flown])
+	expect(s_drop < 8.0 and s_flown > 15.0, "wings glide instead of falling")
 	game._mod("wings")
 	game._teleport(game.SKYLANDS_AT + Vector3(0, 60, 0))
 	game.player.velocity = Vector3(0, 0, -12)
-	start_y = game.camera.global_position.y
+	s_y0 = game.camera.global_position.y
 	await ticks(144)
-	var dropped_plain: float = start_y - game.camera.global_position.y
-	expect(dropped_plain > dropped * 2.0, "without wings you drop much faster (%.1f m)" % dropped_plain)
+	var s_drop2: float = s_y0 - game.camera.global_position.y
+	expect(s_drop2 > s_drop * 2.0, "without wings you drop much faster (%.1f m)" % s_drop2)
 	game._mod("wings")
 	game.wing_force = "stow"
 	await ticks(60)
-	var stowed: float = game.wing_pivots[0].scale.z
+	var s_stowed: float = game.wing_pivots[0].scale.z
 	game.wing_force = "wrap"
 	await ticks(60)
-	expect(game.wing_pivots[0].scale.x > 1.5 and stowed < 0.8, "wings fold on the back, then wrap round you (%.2f, %.2f)" % [stowed, game.wing_pivots[0].scale.x])
+	expect(game.wing_pivots[0].scale.x > 1.5 and s_stowed < 0.8, "wings fold on the back, then wrap round you (%.2f, %.2f)" % [s_stowed, game.wing_pivots[0].scale.x])
 	game.wing_force = ""
 	game._mod("wings")
 	game._teleport(game.SKYLANDS_AT + Vector3(0, -100, 0))
