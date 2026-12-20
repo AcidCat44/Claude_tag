@@ -2522,7 +2522,6 @@ func _build_stump() -> void:
 	_build_horror()
 	_build_wings()
 	_build_camera()
-	_build_horror_hud()
 
 func _screen_label(pos: Vector3, parent: Node, size: float, ink := Color.WHITE) -> Label3D:
 	var label := _text("", pos, parent, size)
@@ -4078,7 +4077,15 @@ func _build_horror_hud() -> void:
 	horror_note.modulate = Color(1.0, 0.25, 0.25)
 	_layers(horror_note, 4)
 
+func _horror_ensure() -> bool:
+	if horror_hud == null:
+		if camera == null:
+			return false
+		_build_horror_hud()
+	return true
+
 func _horror_start() -> void:
+	_horror_ensure()
 	hearts = 3
 	sanity = 100
 	sanity_clock = 0.0
@@ -4112,6 +4119,8 @@ func _horror_show() -> void:
 	(horror_fill.material_override as StandardMaterial3D).albedo_color = Color(0.4, 0.65, 1.0).lerp(Color(0.9, 0.15, 0.2), 1.0 - share)
 
 func _horror_frame(delta: float) -> void:
+	if not _horror_ensure():
+		return
 	var here := area == Area.HORROR
 	horror_hud.visible = here
 	if not here:
