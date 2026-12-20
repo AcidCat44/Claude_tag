@@ -5682,9 +5682,9 @@ func _wing_dye(node: MeshInstance3D, c: Color) -> void:
 	var m := node.material_override as StandardMaterial3D
 	m.albedo_color = c
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.emission_enabled = wing_glow
+	m.emission_enabled = true          # a little self-light so both wings read the same from any side
 	m.emission = c
-	m.emission_energy_multiplier = 0.8
+	m.emission_energy_multiplier = 0.8 if wing_glow else 0.35
 
 func _wing_paint() -> void:
 	for rig in wing_rigs:

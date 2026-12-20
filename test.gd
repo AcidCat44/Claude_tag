@@ -700,7 +700,7 @@ func run() -> void:
 	game._mod("wingglow")
 	var d_first: StandardMaterial3D = (open_rig.feathers[0].node as MeshInstance3D).material_override
 	var d_last: StandardMaterial3D = (open_rig.feathers[open_rig.feathers.size() - 1].node as MeshInstance3D).material_override
-	expect(d_first.emission_enabled and d_first.albedo_color != d_last.albedo_color, "wing colour, tip colour and glow can be changed")
+	expect(d_first.emission_energy_multiplier > 0.5 and d_first.albedo_color != d_last.albedo_color, "wing colour, tip colour and glow can be changed")
 	game._mod("wingglow")
 	game.wing_hue = 0
 	game.wing_tip = 0
