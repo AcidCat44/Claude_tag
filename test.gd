@@ -498,7 +498,7 @@ func run() -> void:
 	game.hands[0].visible = false
 	game._press("fridge", null)
 	game._press("modtab", 2)
-	expect(game.mod_pages[2].visible and not game.mod_pages[0].visible, "mod menu tabs switch pages")
+	expect(game.mod_tab == 2, "mod menu tabs switch pages")
 	game._mod("pool")
 	await ticks(30)
 	expect(game._in_pool(game.camera.global_position + Vector3(3.0, 0, 0)) and game.player.position.x < game.POOL_X0, "GO POOL puts you beside the pool (%s)" % game.player.position)
@@ -808,5 +808,22 @@ func run() -> void:
 	expect(game._active() == before_bots - 1, "the kick gun removes a bot")
 	game._toggle_mods()
 	expect(game.mod_menu.visible, "developers can open the mod menu")
+	game._mod_tab(0)
+	game._mod_move(0, 1)
+	game._mod_move(0, 1)
+	expect(game.mod_row == 2, "the stick moves down the list")
+	game._mod_move(0, -1)
+	game._mod_move(0, -1)
+	game._mod_move(0, -1)
+	expect(game.mod_row == game.mod_data[0][1].size() - 1, "the list wraps round")
+	game._mod_tab(0)
+	var m_fly: bool = game.fly
+	game._mod_select()
+	expect(game.fly != m_fly and (game.mod_rows[0].state as Label3D).text == ("ON" if game.fly else "OFF"), "the trigger switches the chosen line")
+	game._mod_select()
+	game._mod_move(1, 0)
+	expect(game.mod_tab == 1 and game.mod_row == 0, "the stick changes page")
+	game._mod_frame(0.016)
+	game.mod_menu.visible = false
 
 	quit(1 if failed else 0)

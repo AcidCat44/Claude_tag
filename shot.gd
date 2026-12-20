@@ -158,6 +158,17 @@ func run() -> void:
 	game._mod("camera")
 	game.wing_force = ""
 	game._mod("wings")
+	game._toggle_mods()
+	game._mod_move(0, 2)
+	for i in 40:
+		await physics_frame
+	camera.position = game.mod_menu.global_position + game.mod_menu.global_basis.z * 0.85
+	camera.look_at(game.mod_menu.global_position)
+	camera.make_current()
+	for i in 10:
+		await process_frame
+	root.get_texture().get_image().save_png("res://shots/dev_menu.png")
+	game._toggle_mods()
 	game._teleport(game.STUMP_AT + Vector3(0, game.HIGH + 0.75, 0))
 	for i in 20:
 		await physics_frame

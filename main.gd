@@ -4313,37 +4313,220 @@ func _toggle_settings() -> void:
 
 # ---------- mod menu ----------
 
+# ---------- the dev menu: a mech cockpit console ----------
+# Left stick up / down picks a line, left / right changes the page, trigger switches it. Y closes.
+
+func _hud_mat(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = c
+	m.no_depth_test = true
+	m.render_priority = 10
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return m
+
+func _hud_bar(pos: Vector3, size: Vector2, c: Color, parent: Node3D = null) -> MeshInstance3D:
+	var quad := QuadMesh.new()
+	quad.size = size
+	return _mesh(quad, _hud_mat(c), pos, parent if parent else mod_menu)
+
+func _hud_text(words: String, pos: Vector3, size: float, c: Color, align := HORIZONTAL_ALIGNMENT_LEFT) -> Label3D:
+	var label := _cam_text(words, pos, mod_menu, size)
+	label.modulate = c
+	label.no_depth_test = true
+	label.render_priority = 12
+	label.outline_render_priority = 11
+	label.horizontal_alignment = align
+	return label
+
 func _build_mod_menu() -> void:
 	mod_menu = Node3D.new()
 	mod_menu.visible = false
-	mod_menu.scale = Vector3.ONE * 0.5
 	add_child(mod_menu)
-	_panel(mod_menu, Vector3(-0.05, 0.0, -0.06), Vector3(1.7, 1.3, 0.02), Color(0.09, 0.07, 0.15))
-	_panel(mod_menu, Vector3(-0.05, 0.57, -0.045), Vector3(1.7, 0.15, 0.02), Color(0.4, 0.2, 0.65))
-	_cam_text("DEV MENU", Vector3(-0.55, 0.57, -0.02), mod_menu, 0.0026)
-	mod_status = _text("", Vector3(0.3, 0.57, -0.02), mod_menu, 0.0011)
-	var tabs := [["SELF", Color(0.25, 0.4, 0.7)], ["WINGS", Color(0.5, 0.4, 0.75)], ["WORLD", Color(0.2, 0.5, 0.4)], ["PLAYERS", Color(0.65, 0.25, 0.25)], ["FUN", Color(0.7, 0.45, 0.15)]]
-	var pages := [
-		[["FLY", "fly"], ["SPEED", "speed"], ["LOW GRAVITY", "gravity"], ["LONG ARMS", "arms"], ["JUMP BOOST", "jump"], ["SWIM FAST", "swimfast"]],
-		[["WINGS", "wings"], ["WING COLOUR", "wingcolour"], ["WING TIP", "wingtip"], ["WING GLOW", "wingglow"]],
-		[["GO FOREST", "forest"], ["GO MALL", "city"], ["GO PARK", "beach"], ["DEV ROOM", "room"], ["GO GAZEBO", "gazebo"], ["GO POOL", "pool"], ["GO SCHOOL", "school"], ["GO SKY", "sky"]],
-		[["KICK GUN", "kick"], ["BAN GUN", "ban"], ["NO GUN", "nogun"], ["TAG ME", "tagme"], ["UNTAG ME", "untag"], ["ALL CATS", "cats"]],
-		[["RAINBOW", "rainbow"], ["BOTS +5", "bots"], ["CLEAR BOTS", "nobots"], ["FREEZE BOTS", "freeze"], ["CAMERA", "camera"], ["SETTINGS", "settings"]]]
-	for t in tabs.size():
-		_dev_key(mod_menu, Vector3(-0.7, 0.36 - t * 0.17, 0), tabs[t][0], tabs[t][1], "modtab", t, 0.3)
-		var page := Node3D.new()
-		page.visible = t == 0
-		mod_menu.add_child(page)
-		mod_pages.append(page)
-		for i in pages[t].size():
-			var colour_of: Color = Color(0.55, 0.15, 0.15) if pages[t][i][1] in ["kick", "ban"] else (tabs[t][1] as Color).darkened(0.35)
-			_dev_key(page, Vector3(-0.3 + (i % 3) * 0.4, 0.36 - (i / 3) * 0.17, 0), pages[t][i][0], colour_of, "mod", pages[t][i][1], 0.37)
-			mod_buttons[pages[t][i][1]] = [buttons.back().node, colour_of]
-	_dev_key(mod_menu, Vector3(0.1, -0.5, 0), "CLOSE", Color(0.5, 0.15, 0.15), "mod", "close", 0.4)
+	var cyan := Color(0.25, 0.95, 1.0)
+	var amber := Color(1.0, 0.55, 0.12)
+	_hud_bar(Vector3(0, 0, -0.01), Vector2(0.98, 0.62), Color(0.01, 0.04, 0.08, 0.84))
+	_hud_bar(Vector3(0, 0.265, 0.0), Vector2(0.98, 0.07), Color(cyan.r, cyan.g, cyan.b, 0.16))
+	for edge in [-1.0, 1.0]:
+		_hud_bar(Vector3(0, edge * 0.31, 0.002), Vector2(0.98, 0.004), Color(cyan.r, cyan.g, cyan.b, 0.8))
+		# amber corner brackets
+		_hud_bar(Vector3(edge * 0.43, 0.3, 0.003), Vector2(0.1, 0.014), amber)
+		_hud_bar(Vector3(edge * 0.485, 0.265, 0.003), Vector2(0.014, 0.07), amber)
+		_hud_bar(Vector3(edge * 0.43, -0.3, 0.003), Vector2(0.1, 0.014), amber)
+		_hud_bar(Vector3(edge * 0.485, -0.265, 0.003), Vector2(0.014, 0.07), amber)
+	_hud_text("// MECH-OS   DEV CONSOLE", Vector3(-0.46, 0.265, 0.01), 0.0014, cyan)
+	mod_status = _hud_text("", Vector3(0.46, 0.265, 0.01), 0.001, amber, HORIZONTAL_ALIGNMENT_RIGHT)
+	mod_data = [
+		["SELF", [["FLY", "fly"], ["SPEED", "speed"], ["LOW GRAVITY", "gravity"], ["LONG ARMS", "arms"], ["JUMP BOOST", "jump"], ["SWIM FAST", "swimfast"]]],
+		["WINGS", [["WINGS", "wings"], ["WING COLOUR", "wingcolour"], ["WING TIP", "wingtip"], ["WING GLOW", "wingglow"]]],
+		["WORLD", [["GO FOREST", "forest"], ["GO MALL", "city"], ["GO PARK", "beach"], ["DEV ROOM", "room"], ["GO GAZEBO", "gazebo"], ["GO POOL", "pool"], ["GO SCHOOL", "school"], ["GO SKY", "sky"]]],
+		["PLAYERS", [["KICK GUN", "kick"], ["BAN GUN", "ban"], ["NO GUN", "nogun"], ["TAG ME", "tagme"], ["UNTAG ME", "untag"], ["ALL CATS", "cats"]]],
+		["FUN", [["RAINBOW", "rainbow"], ["BOTS +5", "bots"], ["CLEAR BOTS", "nobots"], ["FREEZE BOTS", "freeze"], ["CAMERA", "camera"], ["SETTINGS", "settings"]]]]
+	mod_tabs.clear()
+	for t in mod_data.size():
+		var bar := _hud_bar(Vector3(-0.37, 0.16 - t * 0.075, 0.002), Vector2(0.2, 0.06), Color(cyan.r, cyan.g, cyan.b, 0.12))
+		var label := _hud_text("%02d %s" % [t + 1, mod_data[t][0]], Vector3(-0.465, 0.16 - t * 0.075, 0.01), 0.0011, cyan)
+		mod_tabs.append({"bar": bar, "label": label})
+	_hud_bar(Vector3(-0.255, -0.02, 0.002), Vector2(0.003, 0.5), Color(cyan.r, cyan.g, cyan.b, 0.5))
+	_hud_bar(Vector3(0.225, -0.02, 0.002), Vector2(0.003, 0.5), Color(cyan.r, cyan.g, cyan.b, 0.5))
+	mod_bar = _hud_bar(Vector3(-0.02, 0.16, 0.003), Vector2(0.46, 0.048), Color(amber.r, amber.g, amber.b, 0.28))
+	_hud_bar(Vector3(-0.2, 0.0, 0.001), Vector2(0.01, 0.048), amber, mod_bar)
+	mod_rows.clear()
+	for r in 8:
+		var name_label := _hud_text("", Vector3(-0.24, 0.16 - r * 0.052, 0.01), 0.0011, Color(0.85, 1.0, 1.0))
+		var state_label := _hud_text("", Vector3(0.21, 0.16 - r * 0.052, 0.01), 0.0011, cyan, HORIZONTAL_ALIGNMENT_RIGHT)
+		mod_rows.append({"name": name_label, "state": state_label})
+	mod_telemetry = _hud_text("", Vector3(0.245, 0.09, 0.01), 0.0009, cyan)
+	mod_ring = Node3D.new()
+	mod_ring.position = Vector3(0.35, -0.15, 0.0)
+	mod_menu.add_child(mod_ring)
+	for k in 16:
+		var spoke := _hud_bar(Vector3(cos(k * TAU / 16.0), sin(k * TAU / 16.0), 0.0) * 0.06, Vector2(0.012 if k % 2 == 0 else 0.03, 0.006), amber if k % 4 == 0 else cyan, mod_ring)
+		spoke.rotation.z = k * TAU / 16.0
+	_hud_text("SYS", Vector3(0.245, -0.045, 0.01), 0.0009, cyan)
+	_hud_bar(Vector3(0.35, -0.075, 0.002), Vector2(0.2, 0.014), Color(cyan.r, cyan.g, cyan.b, 0.2))
+	mod_fps_bar = _hud_bar(Vector3(0.35, -0.075, 0.003), Vector2(1.0, 0.014), amber)
+	_hud_bar(Vector3(0, -0.255, 0.002), Vector2(0.98, 0.003), Color(cyan.r, cyan.g, cyan.b, 0.5))
+	_hud_text("STICK < >  PAGE      STICK ^ v  SELECT      TRIGGER  SWITCH      Y  CLOSE", Vector3(0, -0.285, 0.01), 0.0008, Color(cyan.r, cyan.g, cyan.b, 0.8), HORIZONTAL_ALIGNMENT_CENTER)
+	mod_scan = _hud_bar(Vector3(0, 0, 0.004), Vector2(0.98, 0.008), Color(cyan.r, cyan.g, cyan.b, 0.12))
+	_layers(mod_menu, 4)       # a cockpit display: the camera tablet never films it
+	_mod_text()
 
 func _mod_tab(t: int) -> void:
-	for i in mod_pages.size():
-		mod_pages[i].visible = i == t
+	mod_tab = clampi(t, 0, mod_data.size() - 1)
+	mod_row = 0
+	_mod_text()
+
+func _mod_state(key: String) -> String:
+	match key:
+		"fly": return "ON" if fly else "OFF"
+		"speed": return "ON" if super_speed else "OFF"
+		"gravity": return "ON" if low_gravity else "OFF"
+		"arms": return "ON" if arm_length > ARM_LENGTH else "OFF"
+		"jump": return "ON" if jump_boost else "OFF"
+		"swimfast": return "ON" if swim_fast else "OFF"
+		"wings": return "ON" if wings_on else "OFF"
+		"wingglow": return "ON" if wing_glow else "OFF"
+		"rainbow": return "ON" if rainbow else "OFF"
+		"freeze": return "ON" if bots_frozen else "OFF"
+		"camera": return "OUT" if cam_on else "AWAY"
+		"wingcolour": return WING_BASES[wing_hue][0]
+		"wingtip": return WING_TIPS[wing_tip][0]
+		"bots": return "%d" % bot_count
+		"kick", "ban": return "ARMED" if gun == key else "-"
+		"nogun": return "ACTIVE" if gun == "" else "-"
+	return ">>"
+
+func _mod_text() -> void:
+	if mod_rows.is_empty():
+		return
+	var items: Array = mod_data[mod_tab][1]
+	mod_row = clampi(mod_row, 0, items.size() - 1)
+	var cyan := Color(0.25, 0.95, 1.0)
+	for t in mod_tabs.size():
+		var active := t == mod_tab
+		var bar: MeshInstance3D = mod_tabs[t].bar
+		(bar.material_override as StandardMaterial3D).albedo_color = Color(1.0, 0.55, 0.12, 0.5) if active else Color(cyan.r, cyan.g, cyan.b, 0.1)
+		(mod_tabs[t].label as Label3D).modulate = Color(1, 1, 1) if active else Color(cyan.r, cyan.g, cyan.b, 0.8)
+	for r in mod_rows.size():
+		var shown := r < items.size()
+		var name_label: Label3D = mod_rows[r].name
+		var state_label: Label3D = mod_rows[r].state
+		name_label.visible = shown
+		state_label.visible = shown
+		if not shown:
+			continue
+		name_label.text = items[r][0]
+		name_label.modulate = Color(1, 1, 1) if r == mod_row else Color(0.7, 0.9, 0.95)
+		var state := _mod_state(items[r][1])
+		state_label.text = state
+		if state in ["ON", "ARMED", "ACTIVE", "OUT"]:
+			state_label.modulate = Color(0.35, 1.0, 0.5)
+		elif state in ["OFF", "-", "AWAY"]:
+			state_label.modulate = Color(0.4, 0.55, 0.6)
+		elif state == ">>":
+			state_label.modulate = Color(1.0, 0.55, 0.12)
+		else:
+			state_label.modulate = cyan
+	mod_bar.position.y = 0.16 - mod_row * 0.052
+	var flags := PackedStringArray()
+	for pair in [["FLY", fly], ["SPD", super_speed], ["LOWG", low_gravity], ["ARMS", arm_length > ARM_LENGTH], ["JUMP", jump_boost], ["WING", wings_on], ["CAM", cam_on]]:
+		if pair[1]:
+			flags.append(pair[0])
+	mod_status.text = "ACTIVE: %s" % (" ".join(flags) if not flags.is_empty() else "NONE")
+
+func _toggle_mods() -> void:
+	mod_menu.visible = developer and not mod_menu.visible
+	if mod_menu.visible:
+		set_menu.visible = false
+		var ahead := -camera.global_basis.z
+		ahead.y = 0
+		ahead = ahead.normalized() if ahead.length() > 0.01 else Vector3.FORWARD
+		mod_yaw = atan2(-ahead.x, -ahead.z)
+		mod_menu.global_position = camera.global_position + ahead * 0.9 + Vector3.DOWN * 0.1
+		mod_menu.rotation.y = mod_yaw
+		mod_trig = true          # a trigger still held from before does not switch anything
+		_mod_text()
+
+func _mod_move(dx: int, dy: int) -> void:
+	if dx != 0:
+		mod_tab = posmod(mod_tab + dx, mod_data.size())
+		mod_row = 0
+	if dy != 0:
+		mod_row = posmod(mod_row + dy, (mod_data[mod_tab][1] as Array).size())
+	_buzz(0, 0.2, 0.02)
+	_mod_text()
+
+func _mod_select() -> void:
+	var items: Array = mod_data[mod_tab][1]
+	_buzz(0, 0.5, 0.05)
+	_buzz(1, 0.5, 0.05)
+	_mod(items[mod_row][1])
+
+func _mod_frame(delta: float) -> void:
+	mod_clock += delta
+	# it hangs in front of your face and trails your gaze a little
+	var ahead := -camera.global_basis.z
+	ahead.y = 0
+	ahead = ahead.normalized() if ahead.length() > 0.01 else Vector3.FORWARD
+	mod_yaw = lerp_angle(mod_yaw, atan2(-ahead.x, -ahead.z), 1.0 - exp(-5.0 * delta))
+	var flat := Vector3(-sin(mod_yaw), 0.0, -cos(mod_yaw))
+	mod_menu.global_position = mod_menu.global_position.lerp(camera.global_position + flat * 0.9 + Vector3(0, -0.1, 0), 1.0 - exp(-9.0 * delta))
+	mod_menu.rotation.y = mod_yaw
+	mod_scan.position.y = fposmod(mod_clock * 0.3, 1.0) * 0.6 - 0.3
+	mod_ring.rotation.z += delta * 1.3
+	var fill := clampf(Engine.get_frames_per_second() / 72.0, 0.02, 1.0)
+	mod_fps_bar.scale.x = fill * 0.2
+	mod_fps_bar.position.x = 0.25 + fill * 0.1
+	if int(mod_clock * 4.0) != int((mod_clock - delta) * 4.0):
+		mod_telemetry.text = "AREA  %s\nSPEED %.1f M/S\nALT   %.1f M\nFPS   %d\nNET   %s\nBOTS  %d\nGUN   %s" % [
+			Area.keys()[area], player.velocity.length(), player.global_position.y, Engine.get_frames_per_second(),
+			("ONLINE %d" % (remotes.size() + 1)) if online else "OFFLINE", _active(), gun.to_upper() if gun != "" else "NONE"]
+	# left stick moves, trigger switches
+	var stick := controllers[0].get_vector2("primary")
+	var dir := Vector2i.ZERO
+	if absf(stick.y) > 0.6 and absf(stick.y) >= absf(stick.x):
+		dir.y = -1 if stick.y > 0.0 else 1
+	elif absf(stick.x) > 0.6:
+		dir.x = 1 if stick.x > 0.0 else -1
+	if dir == Vector2i.ZERO:
+		mod_hold = 0.0
+		mod_first = true
+	else:
+		mod_hold -= delta
+		if mod_hold <= 0.0:
+			mod_hold = 0.4 if mod_first else 0.13
+			mod_first = false
+			_mod_move(dir.x, dir.y)
+	var pulled := false
+	for i in 2:
+		if hands[i].visible and trigger[i] > 0.6:
+			pulled = true
+	if pulled and not mod_trig:
+		_mod_select()
+	mod_trig = pulled
+
 
 # the 11 character id inside any kind of youtube link
 # whatever YouTube link is on the clipboard goes straight onto the TV
@@ -4644,28 +4827,6 @@ func _enter_dev() -> void:
 	_say("Dev room. Mod menu: press Y.")
 	_teleport(DEV_AT + Vector3(0, 0.75, 0))
 
-func _toggle_mods() -> void:
-	mod_menu.visible = developer and not mod_menu.visible
-	if mod_menu.visible:
-		var ahead := -camera.global_basis.z
-		ahead.y = 0
-		ahead = ahead.normalized() if ahead.length() > 0.01 else Vector3.FORWARD
-		mod_menu.global_position = camera.global_position + ahead * 0.6 + Vector3.DOWN * 0.1
-		mod_menu.rotation.y = atan2(-ahead.x, -ahead.z)
-		_mod_text()
-
-func _mod_text() -> void:
-	var flags := PackedStringArray()
-	for pair in [["fly", fly], ["speed", super_speed], ["low-g", low_gravity], ["arms", arm_length > ARM_LENGTH],
-			["jump", jump_boost], ["wings", wings_on], ["camera", cam_on], ["rainbow", rainbow], ["frozen", bots_frozen], ["swim", swim_fast]]:
-		if pair[1]:
-			flags.append(pair[0])
-	var on := {"fly": fly, "speed": super_speed, "gravity": low_gravity, "arms": arm_length > ARM_LENGTH, "jump": jump_boost,
-		"rainbow": rainbow, "freeze": bots_frozen, "swimfast": swim_fast, "wings": wings_on, "wingglow": wing_glow, "camera": cam_on, "kick": gun == "kick", "ban": gun == "ban", "nogun": gun == ""}
-	for key in on:
-		mod_buttons[key][0].material_override = _material(Color(0.1, 0.65, 0.25) if on[key] else mod_buttons[key][1])
-	mod_status.text = "on: %s\ngun: %s   wings: %s / %s" % [", ".join(flags) if not flags.is_empty() else "nothing", gun.to_upper() if gun else "none", WING_BASES[wing_hue][0], WING_TIPS[wing_tip][0]]
-
 func _mod(what: String) -> void:
 	if not developer:
 		return
@@ -4743,7 +4904,7 @@ func _shoot(from: Vector3, way: Vector3) -> void:
 			net.send({"t": gun, "id": hit_remote})
 		else:
 			_say("Real players need MODKEY first.")
-			mod_status.text = "type MODKEY [key] on the PC first"
+			mod_status.text = "NEED MODKEY (PC)"
 	elif hit_bot >= 0:
 		bot_count = maxi(_active() - 1, 0)
 		var gone: Node3D = bots.pop_at(hit_bot)
@@ -6733,11 +6894,8 @@ func _check_mods() -> void:
 	_update_mall(get_physics_process_delta_time())
 	_arcade_update(get_physics_process_delta_time())
 	_voice(get_physics_process_delta_time())
-	if mod_menu.visible and hands[0].visible:
-		var above := hands[0].global_position + Vector3(0, 0.42, 0)
-		var toward := camera.global_position - above
-		mod_menu.global_position = above
-		mod_menu.rotation.y = atan2(toward.x, toward.z)
+	if mod_menu.visible:
+		_mod_frame(delta)
 	if set_menu.visible and hands[0].visible:
 		var over := hands[0].global_position + Vector3(0, 0.42, 0)
 		var facing := camera.global_position - over
