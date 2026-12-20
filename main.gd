@@ -6910,7 +6910,7 @@ func _check_mods() -> void:
 	_arcade_update(get_physics_process_delta_time())
 	_voice(get_physics_process_delta_time())
 	if mod_menu.visible:
-		_mod_frame(delta)
+		_mod_frame(get_physics_process_delta_time())
 	if set_menu.visible and hands[0].visible:
 		var over := hands[0].global_position + Vector3(0, 0.42, 0)
 		var facing := camera.global_position - over
