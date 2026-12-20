@@ -695,6 +695,16 @@ func run() -> void:
 	var s_high: float = (open_rig.pose[6] as Vector3).y - (open_rig.pose[0] as Vector3).y
 	expect(s_stowed < open_reach * 0.7, "stowed wings fold in (%.2f against %.2f)" % [s_stowed, open_reach])
 	expect(s_high > 0.9 and (open_rig.cloak[0] as Node3D).scale.y > 0.8, "wrapped wings rise behind you with feathers draped round the front (%.2f m up)" % s_high)
+	game._mod("wingcolour")
+	game._mod("wingtip")
+	game._mod("wingglow")
+	var d_first: StandardMaterial3D = (open_rig.feathers[0].node as MeshInstance3D).material_override
+	var d_last: StandardMaterial3D = (open_rig.feathers[open_rig.feathers.size() - 1].node as MeshInstance3D).material_override
+	expect(d_first.emission_enabled and d_first.albedo_color != d_last.albedo_color, "wing colour, tip colour and glow can be changed")
+	game._mod("wingglow")
+	game.wing_hue = 0
+	game.wing_tip = 0
+	game._wing_paint()
 	game.wing_force = ""
 	game._mod("wings")
 	# the camera tablet

@@ -271,6 +271,13 @@ var wing_g := false
 var wing_t := false
 var wing_prev := "off"
 const WING_BONES := 6
+const WING_BASES := [["WHITE", Color(0.98, 0.96, 0.9)], ["GOLD", Color(1.0, 0.82, 0.35)], ["BLACK", Color(0.1, 0.1, 0.13)], ["RED", Color(0.9, 0.12, 0.12)],
+	["BLUE", Color(0.3, 0.55, 1.0)], ["PINK", Color(1.0, 0.6, 0.8)], ["GREEN", Color(0.35, 0.85, 0.4)], ["RAINBOW", Color.WHITE]]
+const WING_TIPS := [["SAME", Color.WHITE], ["WHITE", Color(0.98, 0.96, 0.9)], ["GOLD", Color(1.0, 0.8, 0.2)], ["BLACK", Color(0.08, 0.08, 0.1)],
+	["RED", Color(0.9, 0.1, 0.1)], ["BLUE", Color(0.3, 0.6, 1.0)], ["PINK", Color(1.0, 0.45, 0.75)], ["RAINBOW", Color.WHITE]]
+var wing_hue := 0
+var wing_tip := 0
+var wing_glow := false
 const CAM_MODES := ["SELFIE", "FIRST PERSON", "THIRD PERSON"]
 var cam_on := false
 var cam_node: Node3D
@@ -4212,7 +4219,7 @@ func _build_mod_menu() -> void:
 	mod_status = _text("", Vector3(0, 0.45, 0), mod_menu, 0.0016)
 	var tabs := ["MOVE", "PLAYERS", "WORLD", "FUN"]
 	var pages := [
-		[["FLY", "fly"], ["SPEED", "speed"], ["LOW GRAVITY", "gravity"], ["LONG ARMS", "arms"], ["JUMP BOOST", "jump"], ["SWIM FAST", "swimfast"], ["WINGS", "wings"]],
+		[["FLY", "fly"], ["SPEED", "speed"], ["LOW GRAVITY", "gravity"], ["LONG ARMS", "arms"], ["JUMP BOOST", "jump"], ["SWIM FAST", "swimfast"], ["WINGS", "wings"], ["WING COLOUR", "wingcolour"], ["WING TIP", "wingtip"], ["WING GLOW", "wingglow"]],
 		[["KICK GUN", "kick"], ["BAN GUN", "ban"], ["NO GUN", "nogun"], ["TAG ME", "tagme"], ["UNTAG ME", "untag"], ["ALL CATS", "cats"]],
 		[["GO FOREST", "forest"], ["GO MALL", "city"], ["GO PARK", "beach"], ["DEV ROOM", "room"], ["GO GAZEBO", "gazebo"], ["GO POOL", "pool"], ["GO SCHOOL", "school"], ["GO SKY", "sky"]],
 		[["RAINBOW", "rainbow"], ["BOTS +5", "bots"], ["CLEAR BOTS", "nobots"], ["FREEZE BOTS", "freeze"], ["CAMERA", "camera"]]]
@@ -4548,10 +4555,10 @@ func _mod_text() -> void:
 		if pair[1]:
 			flags.append(pair[0])
 	var on := {"fly": fly, "speed": super_speed, "gravity": low_gravity, "arms": arm_length > ARM_LENGTH, "jump": jump_boost,
-		"rainbow": rainbow, "freeze": bots_frozen, "swimfast": swim_fast, "wings": wings_on, "camera": cam_on, "kick": gun == "kick", "ban": gun == "ban", "nogun": gun == ""}
+		"rainbow": rainbow, "freeze": bots_frozen, "swimfast": swim_fast, "wings": wings_on, "wingglow": wing_glow, "camera": cam_on, "kick": gun == "kick", "ban": gun == "ban", "nogun": gun == ""}
 	for key in on:
 		mod_buttons[key][0].material_override = _material(Color(0.1, 0.65, 0.25) if on[key] else mod_buttons[key][1])
-	mod_status.text = "MOD MENU (Y to close)   on: %s\ngun: %s (trigger to shoot)" % [", ".join(flags) if not flags.is_empty() else "nothing", gun.to_upper() if gun else "none"]
+	mod_status.text = "MOD MENU (Y to close)   on: %s\ngun: %s (trigger to shoot)\nwings: %s, tips %s" % [", ".join(flags) if not flags.is_empty() else "nothing", gun.to_upper() if gun else "none", WING_BASES[wing_hue][0], WING_TIPS[wing_tip][0]]
 
 func _mod(what: String) -> void:
 	if not developer:
@@ -4591,6 +4598,15 @@ func _mod(what: String) -> void:
 			wings_on = not wings_on
 			wings_root.visible = wings_on
 		"camera": _toggle_camera()
+		"wingcolour":
+			wing_hue = (wing_hue + 1) % WING_BASES.size()
+			_wing_paint()
+		"wingtip":
+			wing_tip = (wing_tip + 1) % WING_TIPS.size()
+			_wing_paint()
+		"wingglow":
+			wing_glow = not wing_glow
+			_wing_paint()
 		"close": mod_menu.visible = false
 	_mod_text()
 
@@ -5618,23 +5634,64 @@ func _build_wings() -> void:
 			for f in count:
 				var frac: float = 0.1 + 0.85 * float(f) / maxf(count - 1, 1)
 				var length: float = 0.16 + grow * 0.5 + f * 0.015
-				var tint := Color(0.98, 0.96, 0.9).lerp(Color(0.8, 0.84, 0.95), grow * 0.8 + f * 0.02)
-				var blade := BoxMesh.new()
-				blade.size = Vector3(length, 0.012, 0.1)
-				var feather := _mesh(blade, _material(tint), Vector3(side * length / 2.0, 0, -frac), bone)
+				# a leaf-shaped feather that starts at the bone and narrows to a rounded tip
+				var feather := _mesh(_feather_mesh(length, 0.05 + length * 0.22), StandardMaterial3D.new(), Vector3(0, 0, -frac), bone)
+				feather.scale.x = side
 				rig.feathers.append({"node": feather, "bone": b, "frac": frac, "length": length, "fan": 0.03 + grow * 0.04 + f * 0.012, "grow": grow})
 		# the cloak: long feathers that hang from the shoulder round the front in the wrap pose
 		for c in 8:
 			var a := 0.15 + c * 0.14
 			var blade2 := BoxMesh.new()
 			blade2.size = Vector3(0.1, 0.95, 0.015)
-			var cloak := _mesh(blade2, _material(Color(0.98, 0.96, 0.9).lerp(Color(0.85, 0.88, 0.97), c / 8.0)), Vector3.ZERO, wings_root)
+			var cloak := _mesh(blade2, StandardMaterial3D.new(), Vector3.ZERO, wings_root)
 			cloak.set_meta("angle", a)
 			cloak.scale = Vector3(1, 0.01, 1)
 			rig.cloak.append(cloak)
 		for j in WING_BONES + 1:
 			rig.pose.append(Vector3(side * 0.17, 0.05, 0.1))
 		wing_rigs.append(rig)
+	_wing_paint()
+
+func _feather_mesh(length: float, width: float) -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var half := [0.3, 0.48, 0.5, 0.44, 0.3, 0.12, 0.0]
+	for i in 6:
+		var x0 := length * i / 6.0
+		var x1 := length * (i + 1) / 6.0
+		var w0: float = half[i] * width
+		var w1: float = half[i + 1] * width
+		for p in [Vector3(x0, 0, -w0), Vector3(x1, 0, -w1), Vector3(x1, 0, w1), Vector3(x0, 0, -w0), Vector3(x1, 0, w1), Vector3(x0, 0, w0)]:
+			tool.set_normal(Vector3.UP)
+			tool.add_vertex(p)
+	return tool.commit()
+
+func _wing_colour(grow: float) -> Color:
+	var turn := Time.get_ticks_msec() / 6000.0
+	var base: Color = WING_BASES[wing_hue][1]
+	if wing_hue == 7:
+		base = Color.from_hsv(fposmod(turn + grow * 0.35, 1.0), 0.55, 1.0)
+	var tip: Color = base.darkened(0.12)
+	if wing_tip == 7:
+		tip = Color.from_hsv(fposmod(turn + 0.5 + grow * 0.35, 1.0), 0.6, 1.0)
+	elif wing_tip != 0:
+		tip = WING_TIPS[wing_tip][1]
+	return base.lerp(tip, clampf(grow * 1.1 - 0.1, 0.0, 1.0))
+
+func _wing_dye(node: MeshInstance3D, c: Color) -> void:
+	var m := node.material_override as StandardMaterial3D
+	m.albedo_color = c
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.emission_enabled = wing_glow
+	m.emission = c
+	m.emission_energy_multiplier = 0.8
+
+func _wing_paint() -> void:
+	for rig in wing_rigs:
+		for f in rig.feathers:
+			_wing_dye(f.node, _wing_colour(f.grow))
+		for c in rig.cloak:
+			_wing_dye(c as MeshInstance3D, _wing_colour(0.3))
 
 func _wing_mode_now() -> String:
 	if not wings_on:
@@ -5717,6 +5774,8 @@ func _wing_joints(k: int, side: float, bend: float) -> Dictionary:
 func _wings_frame(delta: float) -> void:
 	wing_mode = _wing_mode_now()
 	wings_root.visible = wings_on
+	if wings_on and (wing_hue == 7 or wing_tip == 7):
+		_wing_paint()
 	if not wings_on:
 		wing_flap = 0.0
 		wing_stroke = 0.0
