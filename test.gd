@@ -853,6 +853,11 @@ func run() -> void:
 	game._teleport(game.HORROR_AT + Vector3(0, 0.75, -6))
 	await ticks(10)
 	expect(game.hearts == 0 and game.horror_dead > 0.0, "no hearts left means you die")
+	var d_spot: Vector3 = game.player.global_position
+	for k in 40:
+		game.player.velocity = Vector3(6.0, 0.0, 4.0)
+		await ticks(1)
+	expect(game.player.global_position.distance_to(d_spot) < 0.2, "a dead player does not move (%.2f m)" % game.player.global_position.distance_to(d_spot))
 	await ticks(250)
 	expect(game.hearts == 3 and game.player.global_position.distance_to(game.HORROR_AT + game.HORROR_SPAWN) < 2.0, "and you wake up at the start with 3 hearts")
 	game._teleport(game.STUMP_AT + Vector3(0, game.HIGH + 0.75, 0))

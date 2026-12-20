@@ -397,6 +397,7 @@ var sanity_acc := 0.0
 var horror_hurt := 0.0
 var horror_heal := 0.0
 var horror_dead := 0.0
+var horror_lock := Vector3.ZERO
 var horror_flash := 0.0
 var horror_zones: Array = []
 var horror_hud: Node3D
@@ -4137,6 +4138,11 @@ func _horror_frame(delta: float) -> void:
 			hearts = 3
 			horror_note.text = ""
 			_teleport(HORROR_AT + HORROR_SPAWN)
+		else:
+			# a dead cat does not move: pushes, wings and gravity all do nothing
+			player.global_position = horror_lock
+			player.velocity = Vector3.ZERO
+			planted = [null, null]
 		_horror_show()
 		return
 	# sanity slips away: 1% every 2 minutes
@@ -4157,6 +4163,7 @@ func _horror_frame(delta: float) -> void:
 				_buzz(1, 0.8, 0.15)
 				if hearts <= 0:
 					horror_dead = 3.0
+					horror_lock = player.global_position
 					horror_note.text = "YOU DIED"
 		"HEAL":
 			if hearts < 3 and horror_heal <= 0.0:
