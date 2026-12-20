@@ -388,6 +388,21 @@ var developer := false        # typed the developer phrase
 var mod_menu: Node3D
 var mod_status: Label3D
 var set_menu: Node3D
+var mod_tab := 0
+var mod_row := 0
+var mod_data: Array = []
+var mod_rows: Array = []
+var mod_tabs: Array = []
+var mod_bar: MeshInstance3D
+var mod_telemetry: Label3D
+var mod_scan: MeshInstance3D
+var mod_ring: Node3D
+var mod_fps_bar: MeshInstance3D
+var mod_hold := 0.0
+var mod_first := true
+var mod_trig := false
+var mod_clock := 0.0
+var mod_yaw := 0.0
 var set_labels := {}
 var music_level := 6
 var master_level := 10
