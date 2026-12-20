@@ -4499,7 +4499,8 @@ func _build_set_menu() -> void:
 	set_labels["camera"] = _dev_key(set_menu, Vector3(-0.31, -0.28, 0), "CAMERA", plain, "set", "camera", 0.58)
 	_dev_key(set_menu, Vector3(0.31, -0.28, 0), "BRING CAMERA", plain, "set", "bring", 0.58)
 	_dev_key(set_menu, Vector3(-0.31, -0.45, 0), "BACK TO STUMP", Color(0.2, 0.45, 0.3), "set", "stump", 0.58)
-	_dev_key(set_menu, Vector3(0.31, -0.45, 0), "CLOSE", Color(0.5, 0.15, 0.15), "set", "close", 0.58)
+	_dev_key(set_menu, Vector3(0.31, -0.45, 0), "MAIN MENU", Color(0.45, 0.3, 0.6), "set", "mainmenu", 0.58)
+	_dev_key(set_menu, Vector3(0, -0.62, 0), "CLOSE", Color(0.5, 0.15, 0.15), "set", "close", 1.2)
 
 func _set_text() -> void:
 	(set_labels["turn"] as Label3D).text = "TURN: %s" % TURNS[turn_mode]
@@ -4530,12 +4531,25 @@ func _setting(what: String) -> void:
 		"camera": _toggle_camera()
 		"bring": _press("cambring", null)
 		"stump": _press("gostump", null)
+		"mainmenu":
+			# back to the title screen, from anywhere
+			set_menu.visible = false
+			mod_menu.visible = false
+			if cam_rec:
+				_cam_stop()
+			_show_menu("title")
+			_hide_lasers()
+			menu_placed = false
+			_teleport(MENU_AT + Vector3(0, 0.75, 0))
 		"close": set_menu.visible = false
 	_audio_levels()
 	_set_text()
 	_apply_settings()
 
 func _toggle_settings() -> void:
+	if area == Area.MENU:
+		set_menu.visible = false      # the main menu has its own buttons: no pop-up settings there
+		return
 	set_menu.visible = not set_menu.visible
 	if set_menu.visible:
 		mod_menu.visible = false
