@@ -864,17 +864,17 @@ func run() -> void:
 	await ticks(10)
 	expect(game.hearts == 0 and game.horror_dead > 0.0, "no hearts left means you die")
 	expect(game.gore_pieces.size() > 40, "dying to the hurt box bursts you into organs (%d pieces)" % game.gore_pieces.size())
-	await ticks(150)
-	var g_rest := 0
-	for g in game.gore_pieces:
-		if g.rest:
-			g_rest += 1
-	expect(g_rest > game.gore_pieces.size() / 2 and game.gore_root.get_child_count() > game.gore_pieces.size(), "the pieces land and leave blood on the floor")
 	var d_spot: Vector3 = game.player.global_position
 	for k in 40:
 		game.player.velocity = Vector3(6.0, 0.0, 4.0)
 		await ticks(1)
 	expect(game.player.global_position.distance_to(d_spot) < 0.2, "a dead player does not move (%.2f m)" % game.player.global_position.distance_to(d_spot))
+	await ticks(100)
+	var g_rest := 0
+	for g in game.gore_pieces:
+		if g.rest:
+			g_rest += 1
+	expect(g_rest > game.gore_pieces.size() / 2 and game.gore_root.get_child_count() > game.gore_pieces.size(), "the pieces land and leave blood on the floor")
 	await ticks(250)
 	expect(game.hearts == 3 and game.player.global_position.distance_to(game.HORROR_AT + game.HORROR_SPAWN) < 2.0, "and you wake up at the start with 3 hearts")
 	expect(game.gore_pieces.is_empty(), "the gore is cleaned away when you wake up")
