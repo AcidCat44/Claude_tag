@@ -398,6 +398,10 @@ var horror_hurt := 0.0
 var horror_heal := 0.0
 var horror_dead := 0.0
 var horror_lock := Vector3.ZERO
+var gore_on := true
+var gore_root: Node3D
+var gore_pieces: Array = []
+var warn_gore: Label3D
 var horror_flash := 0.0
 var horror_zones: Array = []
 var horror_hud: Node3D
@@ -489,6 +493,7 @@ func _load_settings() -> void:
 		music_level = clampi(int(file.get_value("player", "music", 6)), 0, 10)
 		master_level = clampi(int(file.get_value("player", "volume", 10)), 0, 10)
 		haptics_on = bool(file.get_value("player", "haptics", true))
+		gore_on = bool(file.get_value("player", "gore", true))
 		worn = Array(file.get_value("player", "worn", []))
 		bot_count = maxi(int(file.get_value("player", "bot_command", 0)), 0)
 		owned = Array(file.get_value("player", "owned", worn.duplicate()))
@@ -635,6 +640,7 @@ func _apply_settings() -> void:
 	file.set_value("player", "music", music_level)
 	file.set_value("player", "volume", master_level)
 	file.set_value("player", "haptics", haptics_on)
+	file.set_value("player", "gore", gore_on)
 	file.set_value("player", "worn", worn)
 	file.set_value("player", "bot_command", mini(bot_count, 20))     # huge numbers are not reloaded
 	file.set_value("player", "owned", owned)
@@ -751,6 +757,9 @@ func _press(action: String, value: Variant) -> void:
 			_after_menu()
 		"menu_vessel":
 			_show_menu("name")
+		"menu_warn":
+			_show_menu("warning")
+			_set_text()
 		"menu_horror":
 			_ensure_name()
 			_show_menu("title")
@@ -1146,6 +1155,7 @@ func _make_sounds() -> void:
 		"scream": _scream(),
 		"startup": _chime(),
 		"flap": _flap(),
+		"gore": _gore(),
 		"brick": _noise(0.08, 0.5, 260.0),
 	}
 
@@ -3830,7 +3840,25 @@ func _build_menu() -> void:
 	_panel_text("Tag", Vector3(0.44, 1.2, -1.09), title, 0.0085, Color(0.82, 0.02, 1.0))
 	_button(title, Vector3(-0.3, 0.7, -1.07), "PLAY", Color(0.45, 0.45, 0.5), "menu_play", null, 0.45)
 	_button(title, Vector3(0.3, 0.7, -1.07), "VESSEL", Color(0.45, 0.45, 0.5), "menu_vessel", null, 0.45)
-	_button(title, Vector3(0, 0.52, -1.07), "HORROR", Color(0.5, 0.1, 0.12), "menu_horror", null, 0.45)
+	_button(title, Vector3(0, 0.52, -1.07), "HORROR", Color(0.5, 0.1, 0.12), "menu_warn", null, 0.45)
+
+	# the warning you must get past before horror mode
+	var warning := _menu_panel("warning", room)
+	_panel(warning, Vector3(0, 0.95, -1.1), Vector3(1.7, 1.15, 0.03), Color(0.3, 0.0, 0.02))
+	for edge in [-1.0, 1.0]:
+		_panel(warning, Vector3(0, 0.95 + edge * 0.56, -1.085), Vector3(1.7, 0.04, 0.03), Color(1.0, 0.1, 0.1))
+		_panel(warning, Vector3(edge * 0.83, 0.95, -1.085), Vector3(0.04, 1.15, 0.03), Color(1.0, 0.1, 0.1))
+	_panel_text("WARNING", Vector3(0, 1.36, -1.07), warning, 0.0105, Color(1.0, 0.2, 0.15))
+	_panel_text("HORROR MODE CONTAINS GORE", Vector3(0, 1.17, -1.07), warning, 0.0026, Color(1.0, 0.9, 0.9))
+	_panel_text("Blood, bodies bursting apart,", Vector3(0, 1.07, -1.07), warning, 0.0024)
+	_panel_text("organs flying everywhere.", Vector3(0, 0.97, -1.07), warning, 0.0024)
+	_panel_text("NOT FOR CHILDREN OR ANYONE", Vector3(0, 0.85, -1.07), warning, 0.0026, Color(1.0, 0.5, 0.4))
+	_panel_text("SENSITIVE TO GRAPHIC CONTENT", Vector3(0, 0.75, -1.07), warning, 0.0026, Color(1.0, 0.5, 0.4))
+	_panel_text("You can turn the gore off here or in Settings.", Vector3(0, 0.65, -1.07), warning, 0.002)
+	_button(warning, Vector3(-0.62, 0.5, -1.06), "BACK", Color(0.35, 0.35, 0.4), "vback", null, 0.3)
+	_button(warning, Vector3(-0.18, 0.5, -1.06), "GORE", Color(0.5, 0.25, 0.25), "set", "gore", 0.5)
+	warn_gore = buttons.back().node.get_child(0) as Label3D
+	_button(warning, Vector3(0.5, 0.5, -1.06), "ENTER HORROR", Color(0.8, 0.1, 0.1), "menu_horror", null, 0.62)
 
 	var naming := _menu_panel("name", room)
 	_panel_text("Name your vessle", Vector3(0, 1.43, -1.09), naming, 0.0036)
@@ -3994,6 +4022,131 @@ func _enter_game() -> void:
 	if not online and not (net and net.socket):
 		_connect()
 
+# ---------- gore (horror mode only, cartoon style, can be switched off) ----------
+# Dying to something unknown, like the hurt box, bursts you into organs that fly about the room.
+
+func _gore() -> AudioStreamWAV:
+	var rate := 22050
+	var count := int(0.8 * rate)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var low := 0.0
+	for i in count:
+		var t := float(i) / rate
+		low = lerpf(low, randf_range(-1.0, 1.0), 0.12)
+		var wet := low * exp(-t * 5.0) * 1.6
+		var thump := sin(TAU * (70.0 - t * 40.0) * t) * exp(-t * 9.0) * 0.9
+		var crackle := (randf_range(-1.0, 1.0) if randf() < 0.01 else 0.0) * exp(-t * 3.0)
+		data.encode_s16(i * 2, int(clampf(wet + thump + crackle, -1.0, 1.0) * 28000))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.data = data
+	return wav
+
+func _organ(kind: String) -> Node3D:
+	var root := Node3D.new()
+	var red := _material(Color(0.75, 0.05, 0.08))
+	var pink := _material(Color(0.95, 0.5, 0.55))
+	var dark := _material(Color(0.4, 0.08, 0.1))
+	match kind:
+		"heart":
+			_ball(0.07, red, Vector3.ZERO, root).scale = Vector3(1.0, 1.15, 0.9)
+			_ball(0.04, red, Vector3(0.04, 0.07, 0), root)
+			_ball(0.04, dark, Vector3(-0.03, 0.08, 0), root)
+		"lung":
+			_ball(0.09, pink, Vector3.ZERO, root).scale = Vector3(0.7, 1.3, 0.6)
+		"liver":
+			_ball(0.1, dark, Vector3.ZERO, root).scale = Vector3(1.5, 0.7, 1.0)
+		"stomach":
+			_ball(0.08, _material(Color(0.85, 0.4, 0.4)), Vector3.ZERO, root).scale = Vector3(1.3, 0.9, 0.9)
+		"gut":
+			for k in 8:
+				_ball(0.035, pink, Vector3(k * 0.045 - 0.16, sin(k * 1.1) * 0.05, cos(k * 0.9) * 0.03), root)
+		"eye":
+			_ball(0.032, _material(Color(0.95, 0.95, 0.9)), Vector3.ZERO, root)
+			_ball(0.014, _material(Color(0.05, 0.05, 0.05)), Vector3(0, 0, 0.026), root)
+		"bone":
+			var shaft := CylinderMesh.new()
+			shaft.top_radius = 0.014
+			shaft.bottom_radius = 0.014
+			shaft.height = 0.25
+			var bone := _material(Color(0.95, 0.93, 0.85))
+			_mesh(shaft, bone, Vector3.ZERO, root)
+			_ball(0.024, bone, Vector3(0, 0.125, 0), root)
+			_ball(0.024, bone, Vector3(0, -0.125, 0), root)
+		_:
+			_ball(0.05, _material(Color(0.6, 0.12, 0.1)), Vector3.ZERO, root).scale = Vector3(1.0, 0.8, 1.2)
+	return root
+
+func _gore_burst(at: Vector3) -> void:
+	if not gore_on:
+		return
+	if gore_root == null:
+		gore_root = Node3D.new()
+		add_child(gore_root)
+	for kind in ["heart", "lung", "lung", "liver", "stomach", "gut", "gut", "eye", "eye", "bone", "bone", "bone", "bone", "chunk", "chunk", "chunk", "chunk", "chunk", "chunk"]:
+		var node := _organ(kind)
+		node.position = at
+		gore_root.add_child(node)
+		var way := Vector3(randf_range(-1.0, 1.0), randf_range(0.5, 1.6), randf_range(-1.0, 1.0)).normalized()
+		gore_pieces.append({"node": node, "vel": way * randf_range(3.0, 7.5), "spin": Vector3(randf_range(-9, 9), randf_range(-9, 9), randf_range(-9, 9)), "rest": false, "r": 0.06, "drop": false})
+	for i in 40:
+		var drop := _ball(0.02, _material(Color(0.6, 0.02, 0.04)), at, gore_root)
+		var way := Vector3(randf_range(-1.0, 1.0), randf_range(0.2, 1.4), randf_range(-1.0, 1.0)).normalized()
+		gore_pieces.append({"node": drop, "vel": way * randf_range(2.0, 9.0), "spin": Vector3.ZERO, "rest": false, "r": 0.02, "drop": true})
+	_play("gore", at)
+	_buzz(0, 1.0, 0.4)
+	_buzz(1, 1.0, 0.4)
+	chest.visible = false
+
+func _gore_clear() -> void:
+	gore_pieces.clear()
+	if gore_root:
+		for child in gore_root.get_children():
+			child.queue_free()
+	chest.visible = true
+
+func _gore_frame(delta: float) -> void:
+	var splats := 0
+	if gore_root:
+		splats = gore_root.get_child_count() - gore_pieces.size()
+	for piece in gore_pieces:
+		if piece.rest:
+			continue
+		var node: Node3D = piece.node
+		var vel: Vector3 = piece.vel
+		vel.y -= 9.8 * delta
+		node.position += vel * delta
+		node.rotation += (piece.spin as Vector3) * delta
+		# the room has walls
+		for axis in [0, 2]:
+			var lo: float = HORROR_AT.x - 15.2 if axis == 0 else HORROR_AT.z - 15.2
+			var hi: float = lo + 30.4
+			if node.position[axis] < lo or node.position[axis] > hi:
+				node.position[axis] = clampf(node.position[axis], lo, hi)
+				vel[axis] *= -0.4
+		var radius: float = piece.r
+		if node.position.y < radius:
+			node.position.y = radius
+			if absf(vel.y) > 1.2:
+				vel.y = -vel.y * 0.3
+				vel.x *= 0.7
+				vel.z *= 0.7
+				piece.spin = (piece.spin as Vector3) * 0.6
+			else:
+				piece.rest = true
+				vel = Vector3.ZERO
+				if splats < 45 and (not piece.drop or randf() < 0.4):
+					splats += 1
+					var pool := CylinderMesh.new()
+					var width: float = randf_range(0.06, 0.16) if piece.drop else randf_range(0.2, 0.45)
+					pool.top_radius = width
+					pool.bottom_radius = width
+					pool.height = 0.004
+					_mesh(pool, _material(Color(0.4, 0.0, 0.03)), Vector3(node.position.x, 0.008, node.position.z), gore_root)
+		piece.vel = vel
+
 # ---------- HORROR MODE (very early test): hearts, sanity, and three boxes to try them on ----------
 # Nothing scary yet. A plain room with a HEAL box, a HURT box and a SANITY box.
 # Hearts: 3. Sanity: starts at 100% and falls by 1% every 2 minutes.
@@ -4127,7 +4280,10 @@ func _horror_frame(delta: float) -> void:
 	if not here:
 		horror_flash_quad.visible = false
 		horror_note.text = ""
+		if not gore_pieces.is_empty():
+			_gore_clear()
 		return
+	_gore_frame(delta)
 	horror_flash = maxf(horror_flash - delta * 1.8, 0.0)
 	horror_flash_quad.visible = horror_flash > 0.0
 	if horror_flash > 0.0:
@@ -4137,6 +4293,7 @@ func _horror_frame(delta: float) -> void:
 		if horror_dead <= 0.0:
 			hearts = 3
 			horror_note.text = ""
+			_gore_clear()
 			_teleport(HORROR_AT + HORROR_SPAWN)
 		else:
 			# a dead cat does not move: pushes, wings and gravity all do nothing
@@ -4164,7 +4321,8 @@ func _horror_frame(delta: float) -> void:
 				if hearts <= 0:
 					horror_dead = 3.0
 					horror_lock = player.global_position
-					horror_note.text = "YOU DIED"
+					horror_note.text = "YOU DIED\ncause unknown"
+					_gore_burst(camera.global_position + Vector3.DOWN * 0.4)
 		"HEAL":
 			if hearts < 3 and horror_heal <= 0.0:
 				horror_heal = 1.0
@@ -4482,7 +4640,7 @@ func _build_set_menu() -> void:
 	set_menu.visible = false
 	set_menu.scale = Vector3.ONE * 0.5
 	add_child(set_menu)
-	_panel(set_menu, Vector3(0, 0.0, -0.06), Vector3(1.3, 1.45, 0.02), Color(0.08, 0.12, 0.16))
+	_panel(set_menu, Vector3(0, -0.075, -0.06), Vector3(1.3, 1.6, 0.02), Color(0.08, 0.12, 0.16))
 	_panel(set_menu, Vector3(0, 0.62, -0.045), Vector3(1.3, 0.2, 0.02), Color(0.15, 0.4, 0.55))
 	_cam_text("SETTINGS", Vector3(0, 0.62, -0.02), set_menu, 0.0028)
 	var plain := Color(0.2, 0.28, 0.4)
@@ -4500,7 +4658,8 @@ func _build_set_menu() -> void:
 	_dev_key(set_menu, Vector3(0.31, -0.28, 0), "BRING CAMERA", plain, "set", "bring", 0.58)
 	_dev_key(set_menu, Vector3(-0.31, -0.45, 0), "BACK TO STUMP", Color(0.2, 0.45, 0.3), "set", "stump", 0.58)
 	_dev_key(set_menu, Vector3(0.31, -0.45, 0), "MAIN MENU", Color(0.45, 0.3, 0.6), "set", "mainmenu", 0.58)
-	_dev_key(set_menu, Vector3(0, -0.62, 0), "CLOSE", Color(0.5, 0.15, 0.15), "set", "close", 1.2)
+	set_labels["gore"] = _dev_key(set_menu, Vector3(0, -0.62, 0), "GORE", Color(0.5, 0.2, 0.2), "set", "gore", 1.2)
+	_dev_key(set_menu, Vector3(0, -0.79, 0), "CLOSE", Color(0.5, 0.15, 0.15), "set", "close", 1.2)
 
 func _set_text() -> void:
 	(set_labels["turn"] as Label3D).text = "TURN: %s" % TURNS[turn_mode]
@@ -4510,6 +4669,9 @@ func _set_text() -> void:
 	(set_labels["voice"] as Label3D).text = "VOICE: %s" % ("ON" if voice_on else "OFF")
 	(set_labels["haptics"] as Label3D).text = "HAPTICS: %s" % ("ON" if haptics_on else "OFF")
 	(set_labels["camera"] as Label3D).text = "CAMERA: %s" % ("OUT" if cam_on else "AWAY")
+	(set_labels["gore"] as Label3D).text = "HORROR GORE: %s" % ("ON" if gore_on else "OFF")
+	if warn_gore:
+		warn_gore.text = "GORE: %s" % ("ON" if gore_on else "OFF")
 
 func _audio_levels() -> void:
 	music.volume_db = linear_to_db(music_level / 10.0 * 0.67) if music_level > 0 else -80.0
@@ -4529,6 +4691,7 @@ func _setting(what: String) -> void:
 			if haptics_on:
 				_buzz(1, 0.5, 0.1)
 		"camera": _toggle_camera()
+		"gore": gore_on = not gore_on
 		"bring": _press("cambring", null)
 		"stump": _press("gostump", null)
 		"mainmenu":
