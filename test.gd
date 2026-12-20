@@ -141,6 +141,7 @@ func run() -> void:
 		if b.action in ["rmute", "rreport", "rgift", "devroom", "wear", "need"]:
 			b.node.visible = true
 		game.cam_node.visible = game.cam_node.is_ancestor_of(b.node)
+		game.set_menu.visible = game.set_menu.is_ancestor_of(b.node)
 		if b.value is String and b.value == "ADMIN":
 			b.node.visible = true       # only shown to developers, who we are not pretending to be
 		game.hands[1].global_position = b.node.global_position
@@ -157,6 +158,27 @@ func run() -> void:
 		game._toggle_camera()
 	game.cam_node.visible = false
 	game.cam_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	game.set_menu.visible = false
+	game.turn_mode = 0
+	game.use_hands = true
+	game.voice_on = true
+	game.haptics_on = true
+	game.music_level = 6
+	game.master_level = 10
+	game._audio_levels()
+	# the settings menu
+	game._toggle_settings()
+	expect(game.set_menu.visible and not game.mod_menu.visible, "the left menu button opens the settings for everyone")
+	game._setting("music+")
+	game._setting("vol-")
+	game._setting("haptics")
+	expect(game.music_level == 7 and game.master_level == 9 and not game.haptics_on, "settings change")
+	expect((game.set_labels["music"] as Label3D).text.contains("7") and (game.set_labels["haptics"] as Label3D).text.contains("OFF"), "the settings menu shows the values")
+	game._setting("haptics")
+	game._setting("music-")
+	game._setting("vol+")
+	game._toggle_settings()
+	expect(not game.set_menu.visible, "the settings menu closes")
 	game.mod_menu.visible = false
 	game._show_menu("title")
 	game.player.position = game.STUMP_AT + Vector3(0, game.HIGH + 0.75, 0)

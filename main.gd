@@ -302,6 +302,10 @@ var cam_clock := 0.0
 var cam_started := 0
 var cam_path := ""
 var cam_note := ""
+var cam_gap := 0.0
+var cam_off := Transform3D.IDENTITY
+var cam_shown := -1
+var cam_shown_rec := false
 var cam_note_time := 0.0
 var cam_worn_key := ""
 # wings
@@ -383,9 +387,14 @@ var moderator := false        # the server accepted the mod key
 var developer := false        # typed the developer phrase
 var mod_menu: Node3D
 var mod_status: Label3D
+var set_menu: Node3D
+var set_labels := {}
+var music_level := 6
+var master_level := 10
+var haptics_on := true
 var gun := ""
 var low_gravity := false
-var held := [false, false]    # menu button, trigger
+var held := [false, false, false]    # Y button, trigger, left menu button
 var hand_mode := [false, false]
 var last_rel: Array = [null, null]
 var settle := [0, 0]
@@ -416,7 +425,7 @@ func _ready() -> void:
 		var song: AudioStreamOggVorbis = load("res://music/%s.ogg" % title)
 		song.loop = true
 		tracks[title] = song
-	music.volume_db = -8.0
+	_audio_levels()
 	add_child(music)
 	_build_world()
 	_build_stump()
@@ -425,6 +434,7 @@ func _ready() -> void:
 	_build_bots()
 	_build_menu()
 	_build_mod_menu()
+	_build_set_menu()
 	net = Net.new()
 	add_child(net)
 	net.received.connect(_on_message)
@@ -443,6 +453,9 @@ func _load_settings() -> void:
 		mode = clampi(int(file.get_value("player", "mode", 0)), 0, MODES.size() - 1)
 		turn_mode = clampi(int(file.get_value("player", "turn", 0)), 0, TURNS.size() - 1)
 		use_hands = bool(file.get_value("player", "hands", true))
+		music_level = clampi(int(file.get_value("player", "music", 6)), 0, 10)
+		master_level = clampi(int(file.get_value("player", "volume", 10)), 0, 10)
+		haptics_on = bool(file.get_value("player", "haptics", true))
 		worn = Array(file.get_value("player", "worn", []))
 		bot_count = maxi(int(file.get_value("player", "bot_command", 0)), 0)
 		owned = Array(file.get_value("player", "owned", worn.duplicate()))
@@ -586,6 +599,9 @@ func _apply_settings() -> void:
 	file.set_value("player", "mode", mode)
 	file.set_value("player", "turn", turn_mode)
 	file.set_value("player", "hands", use_hands)
+	file.set_value("player", "music", music_level)
+	file.set_value("player", "volume", master_level)
+	file.set_value("player", "haptics", haptics_on)
 	file.set_value("player", "worn", worn)
 	file.set_value("player", "bot_command", mini(bot_count, 20))     # huge numbers are not reloaded
 	file.set_value("player", "owned", owned)
@@ -602,6 +618,12 @@ func _apply_settings() -> void:
 func _press(action: String, value: Variant) -> void:
 	match action:
 		"camtoggle": _toggle_camera()
+		"cambring":
+			if cam_on:
+				_camera_bring()
+			else:
+				_toggle_camera()
+		"set": _setting(str(value))
 		"camview": cam_mode = int(value)
 		"camfov": cam_fov = clampi(cam_fov + int(value), 40, 110)
 		"camsmooth": cam_smooth = clampi(cam_smooth + int(value), 0, 10)
@@ -1167,6 +1189,8 @@ func _play(sound: String, at: Vector3) -> void:
 	speaker.play()
 
 func _buzz(hand: int, strength: float, seconds: float) -> void:
+	if not haptics_on:
+		return
 	controllers[hand].trigger_haptic_pulse("haptic", 0.0, strength, seconds, 0.0)
 
 # ---------- world ----------
@@ -2738,7 +2762,7 @@ func _check_buttons() -> void:
 			for k in buttons.size():
 				var b: Dictionary = buttons[k]
 				var node: Node3D = b.node
-				if not node.is_visible_in_tree() or (i == 0 and mod_menu.is_ancestor_of(node)) or (i == cam_held and cam_node.is_ancestor_of(node)):
+				if not node.is_visible_in_tree() or (i == 0 and (mod_menu.is_ancestor_of(node) or set_menu.is_ancestor_of(node))) or (i == cam_held and cam_node.is_ancestor_of(node)):
 					continue          # the mod menu rides on the left hand
 				var local: Vector3 = node.to_local(hands[i].global_position)
 				var half: Vector3 = b.half
@@ -4208,6 +4232,85 @@ func _online_tags(delta: float) -> void:
 	if Time.get_ticks_msec() - sent_at >= 66:
 		net.send({"t": "game", "it": chosen, "on": in_round})
 
+# ---------- settings menu: the left menu button, for everyone ----------
+
+func _dev_key(parent: Node3D, pos: Vector3, words: String, c: Color, action: String, value: Variant, width: float) -> Label3D:
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(width, 0.13, 0.05)
+	var node := _mesh(mesh, _material(c), pos, parent)
+	var label := _cam_text(words, Vector3(0, 0, 0.03), node, 0.0016)
+	buttons.append({"node": node, "half": mesh.size / 2.0, "action": action, "value": value, "down": [false, false]})
+	return label
+
+func _build_set_menu() -> void:
+	set_menu = Node3D.new()
+	set_menu.visible = false
+	set_menu.scale = Vector3.ONE * 0.5
+	add_child(set_menu)
+	_panel(set_menu, Vector3(0, 0.0, -0.06), Vector3(1.3, 1.45, 0.02), Color(0.08, 0.12, 0.16))
+	_panel(set_menu, Vector3(0, 0.62, -0.045), Vector3(1.3, 0.2, 0.02), Color(0.15, 0.4, 0.55))
+	_cam_text("SETTINGS", Vector3(0, 0.62, -0.02), set_menu, 0.0028)
+	var plain := Color(0.2, 0.28, 0.4)
+	set_labels["turn"] = _dev_key(set_menu, Vector3(-0.31, 0.4, 0), "TURN", plain, "set", "turn", 0.58)
+	set_labels["hands"] = _dev_key(set_menu, Vector3(0.31, 0.4, 0), "HANDS", plain, "set", "hands", 0.58)
+	_dev_key(set_menu, Vector3(-0.5, 0.23, 0), "-", plain, "set", "music-", 0.2)
+	set_labels["music"] = _cam_text("MUSIC", Vector3(0, 0.23, 0.0), set_menu, 0.0016)
+	_dev_key(set_menu, Vector3(0.5, 0.23, 0), "+", plain, "set", "music+", 0.2)
+	_dev_key(set_menu, Vector3(-0.5, 0.06, 0), "-", plain, "set", "vol-", 0.2)
+	set_labels["vol"] = _cam_text("VOLUME", Vector3(0, 0.06, 0.0), set_menu, 0.0016)
+	_dev_key(set_menu, Vector3(0.5, 0.06, 0), "+", plain, "set", "vol+", 0.2)
+	set_labels["voice"] = _dev_key(set_menu, Vector3(-0.31, -0.11, 0), "VOICE", plain, "set", "voice", 0.58)
+	set_labels["haptics"] = _dev_key(set_menu, Vector3(0.31, -0.11, 0), "HAPTICS", plain, "set", "haptics", 0.58)
+	set_labels["camera"] = _dev_key(set_menu, Vector3(-0.31, -0.28, 0), "CAMERA", plain, "set", "camera", 0.58)
+	_dev_key(set_menu, Vector3(0.31, -0.28, 0), "BRING CAMERA", plain, "set", "bring", 0.58)
+	_dev_key(set_menu, Vector3(-0.31, -0.45, 0), "BACK TO STUMP", Color(0.2, 0.45, 0.3), "set", "stump", 0.58)
+	_dev_key(set_menu, Vector3(0.31, -0.45, 0), "CLOSE", Color(0.5, 0.15, 0.15), "set", "close", 0.58)
+
+func _set_text() -> void:
+	(set_labels["turn"] as Label3D).text = "TURN: %s" % TURNS[turn_mode]
+	(set_labels["hands"] as Label3D).text = "HANDS: %s" % ("ON" if use_hands else "OFF")
+	(set_labels["music"] as Label3D).text = "MUSIC  %d / 10" % music_level
+	(set_labels["vol"] as Label3D).text = "VOLUME  %d / 10" % master_level
+	(set_labels["voice"] as Label3D).text = "VOICE: %s" % ("ON" if voice_on else "OFF")
+	(set_labels["haptics"] as Label3D).text = "HAPTICS: %s" % ("ON" if haptics_on else "OFF")
+	(set_labels["camera"] as Label3D).text = "CAMERA: %s" % ("OUT" if cam_on else "AWAY")
+
+func _audio_levels() -> void:
+	music.volume_db = linear_to_db(music_level / 10.0 * 0.67) if music_level > 0 else -80.0
+	AudioServer.set_bus_volume_db(0, linear_to_db(master_level / 10.0) if master_level > 0 else -80.0)
+
+func _setting(what: String) -> void:
+	match what:
+		"turn": turn_mode = (turn_mode + 1) % TURNS.size()
+		"hands": use_hands = not use_hands
+		"music-": music_level = maxi(music_level - 1, 0)
+		"music+": music_level = mini(music_level + 1, 10)
+		"vol-": master_level = maxi(master_level - 1, 0)
+		"vol+": master_level = mini(master_level + 1, 10)
+		"voice": voice_on = not voice_on
+		"haptics":
+			haptics_on = not haptics_on
+			if haptics_on:
+				_buzz(1, 0.5, 0.1)
+		"camera": _toggle_camera()
+		"bring": _press("cambring", null)
+		"stump": _press("gostump", null)
+		"close": set_menu.visible = false
+	_audio_levels()
+	_set_text()
+	_apply_settings()
+
+func _toggle_settings() -> void:
+	set_menu.visible = not set_menu.visible
+	if set_menu.visible:
+		mod_menu.visible = false
+		var ahead := -camera.global_basis.z
+		ahead.y = 0
+		ahead = ahead.normalized() if ahead.length() > 0.01 else Vector3.FORWARD
+		set_menu.global_position = camera.global_position + ahead * 0.6 + Vector3.DOWN * 0.1
+		set_menu.rotation.y = atan2(-ahead.x, -ahead.z)
+		_set_text()
+
 # ---------- mod menu ----------
 
 func _build_mod_menu() -> void:
@@ -4215,25 +4318,28 @@ func _build_mod_menu() -> void:
 	mod_menu.visible = false
 	mod_menu.scale = Vector3.ONE * 0.5
 	add_child(mod_menu)
-	_panel(mod_menu, Vector3(0, 0.0, -0.06), Vector3(1.5, 1.5, 0.02), Color(0.1, 0.08, 0.16))
-	mod_status = _text("", Vector3(0, 0.45, 0), mod_menu, 0.0016)
-	var tabs := ["MOVE", "PLAYERS", "WORLD", "FUN"]
+	_panel(mod_menu, Vector3(-0.05, 0.0, -0.06), Vector3(1.7, 1.3, 0.02), Color(0.09, 0.07, 0.15))
+	_panel(mod_menu, Vector3(-0.05, 0.57, -0.045), Vector3(1.7, 0.15, 0.02), Color(0.4, 0.2, 0.65))
+	_cam_text("DEV MENU", Vector3(-0.55, 0.57, -0.02), mod_menu, 0.0026)
+	mod_status = _text("", Vector3(0.3, 0.57, -0.02), mod_menu, 0.0011)
+	var tabs := [["SELF", Color(0.25, 0.4, 0.7)], ["WINGS", Color(0.5, 0.4, 0.75)], ["WORLD", Color(0.2, 0.5, 0.4)], ["PLAYERS", Color(0.65, 0.25, 0.25)], ["FUN", Color(0.7, 0.45, 0.15)]]
 	var pages := [
-		[["FLY", "fly"], ["SPEED", "speed"], ["LOW GRAVITY", "gravity"], ["LONG ARMS", "arms"], ["JUMP BOOST", "jump"], ["SWIM FAST", "swimfast"], ["WINGS", "wings"], ["WING COLOUR", "wingcolour"], ["WING TIP", "wingtip"], ["WING GLOW", "wingglow"]],
-		[["KICK GUN", "kick"], ["BAN GUN", "ban"], ["NO GUN", "nogun"], ["TAG ME", "tagme"], ["UNTAG ME", "untag"], ["ALL CATS", "cats"]],
+		[["FLY", "fly"], ["SPEED", "speed"], ["LOW GRAVITY", "gravity"], ["LONG ARMS", "arms"], ["JUMP BOOST", "jump"], ["SWIM FAST", "swimfast"]],
+		[["WINGS", "wings"], ["WING COLOUR", "wingcolour"], ["WING TIP", "wingtip"], ["WING GLOW", "wingglow"]],
 		[["GO FOREST", "forest"], ["GO MALL", "city"], ["GO PARK", "beach"], ["DEV ROOM", "room"], ["GO GAZEBO", "gazebo"], ["GO POOL", "pool"], ["GO SCHOOL", "school"], ["GO SKY", "sky"]],
-		[["RAINBOW", "rainbow"], ["BOTS +5", "bots"], ["CLEAR BOTS", "nobots"], ["FREEZE BOTS", "freeze"], ["CAMERA", "camera"]]]
+		[["KICK GUN", "kick"], ["BAN GUN", "ban"], ["NO GUN", "nogun"], ["TAG ME", "tagme"], ["UNTAG ME", "untag"], ["ALL CATS", "cats"]],
+		[["RAINBOW", "rainbow"], ["BOTS +5", "bots"], ["CLEAR BOTS", "nobots"], ["FREEZE BOTS", "freeze"], ["CAMERA", "camera"], ["SETTINGS", "settings"]]]
 	for t in tabs.size():
-		_button(mod_menu, Vector3(-0.54 + t * 0.36, 0.62, 0), tabs[t], Color(0.35, 0.2, 0.55), "modtab", t, 0.33)
+		_dev_key(mod_menu, Vector3(-0.7, 0.36 - t * 0.17, 0), tabs[t][0], tabs[t][1], "modtab", t, 0.3)
 		var page := Node3D.new()
 		page.visible = t == 0
 		mod_menu.add_child(page)
 		mod_pages.append(page)
 		for i in pages[t].size():
-			var colour_of := Color(0.55, 0.15, 0.15) if pages[t][i][1] in ["kick", "ban"] else Color(0.2, 0.25, 0.45)
-			_button(page, Vector3(-0.48 + (i % 3) * 0.48, 0.28 - (i / 3) * 0.17, 0), pages[t][i][0], colour_of, "mod", pages[t][i][1], 0.44)
+			var colour_of: Color = Color(0.55, 0.15, 0.15) if pages[t][i][1] in ["kick", "ban"] else (tabs[t][1] as Color).darkened(0.35)
+			_dev_key(page, Vector3(-0.3 + (i % 3) * 0.4, 0.36 - (i / 3) * 0.17, 0), pages[t][i][0], colour_of, "mod", pages[t][i][1], 0.37)
 			mod_buttons[pages[t][i][1]] = [buttons.back().node, colour_of]
-	_button(mod_menu, Vector3(0, -0.6, 0), "CLOSE", Color(0.5, 0.15, 0.15), "mod", "close", 0.44)
+	_dev_key(mod_menu, Vector3(0.1, -0.5, 0), "CLOSE", Color(0.5, 0.15, 0.15), "mod", "close", 0.4)
 
 func _mod_tab(t: int) -> void:
 	for i in mod_pages.size():
@@ -4558,7 +4664,7 @@ func _mod_text() -> void:
 		"rainbow": rainbow, "freeze": bots_frozen, "swimfast": swim_fast, "wings": wings_on, "wingglow": wing_glow, "camera": cam_on, "kick": gun == "kick", "ban": gun == "ban", "nogun": gun == ""}
 	for key in on:
 		mod_buttons[key][0].material_override = _material(Color(0.1, 0.65, 0.25) if on[key] else mod_buttons[key][1])
-	mod_status.text = "MOD MENU (Y to close)   on: %s\ngun: %s (trigger to shoot)\nwings: %s, tips %s" % [", ".join(flags) if not flags.is_empty() else "nothing", gun.to_upper() if gun else "none", WING_BASES[wing_hue][0], WING_TIPS[wing_tip][0]]
+	mod_status.text = "on: %s\ngun: %s   wings: %s / %s" % [", ".join(flags) if not flags.is_empty() else "nothing", gun.to_upper() if gun else "none", WING_BASES[wing_hue][0], WING_TIPS[wing_tip][0]]
 
 func _mod(what: String) -> void:
 	if not developer:
@@ -4598,6 +4704,9 @@ func _mod(what: String) -> void:
 			wings_on = not wings_on
 			wings_root.visible = wings_on
 		"camera": _toggle_camera()
+		"settings":
+			mod_menu.visible = false
+			_toggle_settings()
 		"wingcolour":
 			wing_hue = (wing_hue + 1) % WING_BASES.size()
 			_wing_paint()
@@ -5955,8 +6064,11 @@ func _cam_key(pos: Vector3, w: float, h: float, words: String, c: Color, action:
 
 func _build_camera() -> void:
 	cam_view = SubViewport.new()
-	cam_view.size = Vector2i(640, 360)
+	cam_view.size = Vector2i(512, 288)
 	cam_view.msaa_3d = Viewport.MSAA_DISABLED
+	cam_view.positional_shadow_atlas_size = 0
+	cam_view.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	cam_view.use_debanding = false
 	cam_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(cam_view)
 	cam_eye = Camera3D.new()
@@ -6009,7 +6121,7 @@ func _toggle_camera() -> void:
 	cam_on = not cam_on
 	cam_node.visible = cam_on
 	cam_avatar.visible = cam_on
-	cam_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if cam_on else SubViewport.UPDATE_DISABLED
+	cam_view.render_target_update_mode = SubViewport.UPDATE_ONCE if cam_on else SubViewport.UPDATE_DISABLED
 	cam_held = -1
 	camera.cull_mask = (0xFFFFF & ~2) if cam_on else 0xFFFFF
 	if cam_on:
@@ -6190,20 +6302,16 @@ func _camera_frame(delta: float) -> void:
 			continue
 		if cam_held == -1 and grips[i] > 0.6 and hands[i].global_position.distance_to(cam_node.global_position) < 0.5:
 			cam_held = i
+			# it stays exactly where it is in your paw: no jump when you pick it up
+			var grabbing := Transform3D(hands[i].global_basis.orthonormalized(), hands[i].global_position)
+			cam_off = grabbing.affine_inverse() * cam_node.global_transform
 			_buzz(i, 0.4, 0.06)
 		elif cam_held == i and grips[i] < 0.4:
 			cam_held = -1
 	if cam_held >= 0:
 		var hand := hands[cam_held]
-		var toward := head - hand.global_position
-		var z := toward.normalized() if toward.length() > 0.05 else Vector3.BACK
-		var x := Vector3.UP.cross(z).normalized()
-		var y := z.cross(x)
-		# the left hand holds the left handle, the right hand the right one
-		var centre := hand.global_position + x * (0.345 if cam_held == 0 else -0.345)
-		cam_node.global_transform = Transform3D(Basis(x, y, z), centre)
-	elif cam_node.global_position.distance_to(head) > 8.0:
-		_camera_bring()     # you walked or teleported away: it follows you
+		cam_node.global_transform = Transform3D(hand.global_basis.orthonormalized(), hand.global_position) * cam_off
+	# it stays where you put it, even when you walk off; take it out again to bring it back to you
 	# where the lens is
 	var sgn := -1.0 if cam_flip else 1.0
 	var goal := cam_eye.global_transform
@@ -6217,6 +6325,10 @@ func _camera_frame(delta: float) -> void:
 		2:
 			goal = Transform3D(Basis.IDENTITY, head - flat * 2.2 * sgn + Vector3(0, 0.55, 0)).looking_at(head + flat * 2.0 * sgn, Vector3.UP)
 	cam_eye.fov = float(cam_fov)
+	cam_gap -= delta
+	if cam_gap <= 0.0 and (cam_rec or camera.is_position_in_frustum(cam_node.global_position)):
+		cam_gap = 1.0 / 24.0      # 24 pictures a second is plenty for the little screen
+		cam_view.render_target_update_mode = SubViewport.UPDATE_ONCE
 	var k := 1.0 - exp(-60.0 * pow(0.7, cam_smooth) * delta)
 	var cur := cam_eye.global_transform
 	var turned := Quaternion(cur.basis.orthonormalized()).slerp(Quaternion(goal.basis.orthonormalized()), k)
@@ -6253,18 +6365,25 @@ func _camera_frame(delta: float) -> void:
 		if Time.get_ticks_msec() - cam_started > 300000:
 			_cam_stop()       # five minutes is enough for one file
 	# the tablet's screen
-	for m in cam_tabs.size():
-		((cam_tabs[m] as MeshInstance3D).material_override as StandardMaterial3D).albedo_color = Color(0.3, 0.5, 0.9) if m == cam_mode else Color(0.2, 0.2, 0.23)
-	cam_fov_label.text = str(cam_fov)
-	cam_smooth_label.text = str(cam_smooth)
-	((cam_rec_key.material_override) as StandardMaterial3D).albedo_color = Color(1.0, 0.15, 0.15) if cam_rec else Color(0.7, 0.1, 0.1)
-	(cam_rec_key.get_child(0) as Label3D).text = "STOP" if cam_rec else "RECORD"
+	if cam_shown != cam_mode:
+		cam_shown = cam_mode
+		for m in cam_tabs.size():
+			((cam_tabs[m] as MeshInstance3D).material_override as StandardMaterial3D).albedo_color = Color(0.3, 0.5, 0.9) if m == cam_mode else Color(0.2, 0.2, 0.23)
+	if str(cam_fov) != cam_fov_label.text:
+		cam_fov_label.text = str(cam_fov)
+	if str(cam_smooth) != cam_smooth_label.text:
+		cam_smooth_label.text = str(cam_smooth)
+	if cam_shown_rec != cam_rec:
+		cam_shown_rec = cam_rec
+		((cam_rec_key.material_override) as StandardMaterial3D).albedo_color = Color(1.0, 0.15, 0.15) if cam_rec else Color(0.7, 0.1, 0.1)
+		(cam_rec_key.get_child(0) as Label3D).text = "STOP" if cam_rec else "RECORD"
 	cam_note_time -= delta
 	var words := cam_note if cam_note_time > 0.0 else ""
 	if cam_rec:
 		var seconds := int((Time.get_ticks_msec() - cam_started) / 1000)
 		words = "REC %d:%02d" % [seconds / 60, seconds % 60]
-	cam_status.text = words
+	if cam_status.text != words:
+		cam_status.text = words
 
 # ---------- free food and goodies in the mall ----------
 
@@ -6619,12 +6738,24 @@ func _check_mods() -> void:
 		var toward := camera.global_position - above
 		mod_menu.global_position = above
 		mod_menu.rotation.y = atan2(toward.x, toward.z)
+	if set_menu.visible and hands[0].visible:
+		var over := hands[0].global_position + Vector3(0, 0.42, 0)
+		var facing := camera.global_position - over
+		set_menu.global_position = over
+		set_menu.rotation.y = atan2(facing.x, facing.z)
 	if rainbow and not player_it:
 		skin.albedo_color = Color.from_hsv(fmod(Time.get_ticks_msec() / 2500.0, 1.0), 0.85, 1.0)
 	var menu_button := controllers[0].is_button_pressed("by_button")
 	if menu_button and not held[0]:
-		_toggle_mods()
+		if developer:
+			_toggle_mods()
+		else:
+			_toggle_settings()
 	held[0] = menu_button
+	var system_button := controllers[0].is_button_pressed("menu_button")
+	if system_button and not held[2]:
+		_toggle_settings()
+	held[2] = system_button
 	var pulled: bool = trigger[1] > 0.6
 	if developer and gun != "" and pulled and not held[1] and hands[1].visible and not mod_menu.visible:
 		_shoot(hands[1].global_position, -hands[1].global_basis.z.normalized())
