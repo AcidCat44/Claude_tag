@@ -690,29 +690,57 @@ func run() -> void:
 	expect(s_high > 0.9 and (open_rig.cloak[0] as Node3D).scale.y > 0.8, "wrapped wings rise behind you with feathers draped round the front (%.2f m up)" % s_high)
 	game.wing_force = ""
 	game._mod("wings")
-	# the camera
+	# the camera tablet
 	game._teleport(game.SKYLANDS_AT + Vector3(0, 0.75, 3))
 	await ticks(5)
 	game._mod("camera")
 	await ticks(10)
 	expect(game.cam_on and game.cam_node.visible, "the mod menu brings out the camera")
+	game._mod("camera")
+	game.developer = false
+	game._press("camtoggle", null)
+	expect(game.cam_on, "everyone can take out the camera, not only developers")
+	game.developer = true
 	var c_head: Vector3 = game.camera.global_position
-	game.cam_mode = 1
+	game._press("camview", 0)
 	await ticks(90)
 	var c_eye: Vector3 = game.cam_eye.global_position
 	var c_look: Vector3 = -game.cam_eye.global_basis.z
 	expect(c_eye.distance_to(c_head) > 1.2 and c_look.dot((c_head - c_eye).normalized()) > 0.95, "selfie view looks back at you (%.1f m away)" % c_eye.distance_to(c_head))
-	game.cam_mode = 2
+	game._press("camview", 2)
 	await ticks(120)
 	c_eye = game.cam_eye.global_position
 	c_look = -game.cam_eye.global_basis.z
 	var c_fwd: Vector3 = -game.camera.global_basis.z
 	expect((c_eye - c_head).dot(c_fwd) < -1.0 and c_look.dot(c_fwd) > 0.7, "third person view sits behind you")
-	game.cam_mode = 0
-	game.cam_node.global_position = c_head + Vector3(0, 0, -3)
-	await ticks(90)
-	expect(game.cam_eye.global_position.distance_to(game.cam_node.global_position) < 0.3, "handheld view follows the camera in your hand")
-	game._mod("camera")
+	game._press("camflip", null)
+	await ticks(150)
+	c_eye = game.cam_eye.global_position
+	expect((c_eye - c_head).dot(c_fwd) > 1.0, "flip puts the third person camera in front")
+	game._press("camflip", null)
+	game._press("camview", 1)
+	await ticks(60)
+	expect(game.cam_eye.global_position.distance_to(c_head) < 0.3, "first person view sits in your head")
+	game._press("camfov", 5)
+	game._press("camsmooth", -1)
+	expect(game.cam_fov == 85 and game.cam_smooth == 3, "fov and smoothing change")
+	game._press("camview", 0)
+	await ticks(5)
+	expect(game.cam_avatar.visible and game.cam_avatar.get_node("PawL") != null and game.cam_avatar.get_child_count() > 5, "the camera sees the full cat model")
+	# recording writes a real .avi
+	expect(game._cam_start(), "a video file can be started")
+	var c_jpg: PackedByteArray = Image.create(640, 360, false, Image.FORMAT_RGB8).save_jpg_to_buffer(0.7)
+	for k in 10:
+		game._avi_frame(c_jpg)
+	game._cam_stop()
+	var c_file := FileAccess.open(game.cam_path, FileAccess.READ)
+	var c_head_bytes: PackedByteArray = c_file.get_buffer(12)
+	c_file.seek(48)
+	var c_frames: int = c_file.get_32()
+	expect(c_head_bytes.get_string_from_ascii() == "RIFF" or c_head_bytes.slice(0, 4).get_string_from_ascii() == "RIFF", "the video starts with a RIFF header")
+	expect(c_frames == 10 and c_file.get_length() > 10 * c_jpg.size(), "the video holds all ten frames (%d)" % c_frames)
+	c_file.close()
+	game._press("camtoggle", null)
 	expect(not game.cam_on and not game.cam_node.visible, "the camera puts away")
 	game._teleport(game.SKYLANDS_AT + Vector3(0, -100, 0))
 	await ticks(10)

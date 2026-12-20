@@ -134,6 +134,29 @@ func run() -> void:
 			await process_frame
 		root.get_texture().get_image().save_png("res://shots/wings_%s.png" % mode)
 	game.wing_force = ""
+	game.wing_force = "spread"
+	game._mod("camera")
+	game._press("camview", 2)
+	for i in 80:
+		await physics_frame
+	var body2: Vector3 = game.chest.global_position
+	camera.position = game.cam_node.global_position + game.cam_node.global_basis.z * 0.9
+	camera.look_at(game.cam_node.global_position)
+	camera.make_current()
+	for i in 10:
+		await process_frame
+	root.get_texture().get_image().save_png("res://shots/camera_tablet.png")
+	for m in [0, 2]:
+		game._press("camview", m)
+		for i in 90:
+			await physics_frame
+		for i in 5:
+			await process_frame
+		var shot = game.cam_view.get_texture().get_image()
+		if shot != null:
+			shot.save_png("res://shots/camera_view_%d.png" % m)
+	game._mod("camera")
+	game.wing_force = ""
 	game._mod("wings")
 	game._teleport(game.STUMP_AT + Vector3(0, game.HIGH + 0.75, 0))
 	for i in 20:

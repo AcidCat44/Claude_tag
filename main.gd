@@ -271,17 +271,32 @@ var wing_g := false
 var wing_t := false
 var wing_prev := "off"
 const WING_BONES := 6
-const CAM_MODES := ["HANDHELD", "SELFIE", "THIRD PERSON", "FIRST PERSON", "FIXED"]
+const CAM_MODES := ["SELFIE", "FIRST PERSON", "THIRD PERSON"]
 var cam_on := false
 var cam_node: Node3D
 var cam_view: SubViewport
 var cam_eye: Camera3D
-var cam_head: Node3D
-var cam_label: Label3D
+var cam_avatar: Node3D
 var cam_held := -1
-var cam_mode := 1
-var cam_trig := false
+var cam_mode := 0
+var cam_fov := 80
+var cam_smooth := 4
+var cam_flip := false
 var cam_yaw := 0.0
+var cam_tabs: Array = []
+var cam_fov_label: Label3D
+var cam_smooth_label: Label3D
+var cam_status: Label3D
+var cam_rec_key: MeshInstance3D
+var cam_rec := false
+var cam_file: FileAccess
+var cam_sizes: Array = []
+var cam_clock := 0.0
+var cam_started := 0
+var cam_path := ""
+var cam_note := ""
+var cam_note_time := 0.0
+var cam_worn_key := ""
 # wings
 var wings_on := false
 var wings_root: Node3D
@@ -579,6 +594,13 @@ func _apply_settings() -> void:
 
 func _press(action: String, value: Variant) -> void:
 	match action:
+		"camtoggle": _toggle_camera()
+		"camview": cam_mode = int(value)
+		"camfov": cam_fov = clampi(cam_fov + int(value), 40, 110)
+		"camsmooth": cam_smooth = clampi(cam_smooth + int(value), 0, 10)
+		"camflip": cam_flip = not cam_flip
+		"camrec": _cam_record_toggle()
+		"camphoto": _cam_photo()
 		"page":
 			page = value
 			win_open = true
@@ -829,6 +851,7 @@ func _command(line: String) -> void:
 			_say("VOICE [on/off] - microphone for voice chat")
 			_say("MUTE / UNMUTE / REPORT [name] - for players")
 			_say("TV [youtube link] - show a video on the dev room TV")
+			_say("CAMERA - take out the camera tablet (photos and videos)")
 			_say("HELP - show this list")
 		"exit":
 			_say("Goodbye!")
@@ -851,6 +874,9 @@ func _command(line: String) -> void:
 				_say("No player with that name. Use: REPORT NAME")
 			else:
 				_report_id(target)
+		"camera", "cam":
+			_toggle_camera()
+			_say("Camera: %s" % ("out" if cam_on else "away"))
 		"tv":
 			var id := _video_id(line.strip_edges().substr(2).strip_edges())
 			if id == "":
@@ -2396,12 +2422,13 @@ func _build_stump() -> void:
 	travel.position = Vector3(-2.4, HIGH, -2.5)
 	travel.rotation.y = PI / 4.0
 	build_root.add_child(travel)
-	_panel(travel, Vector3(0, 0.65, -0.1), Vector3(1.2, 0.95, 0.06), Color(0.15, 0.3, 0.45))
+	_panel(travel, Vector3(0, 0.6, -0.1), Vector3(1.2, 1.1, 0.06), Color(0.15, 0.3, 0.45))
 	_text("TRAVEL", Vector3(0, 1.17, -0.05), travel, 0.004)
 	_button(travel, Vector3(0, 0.9, 0), "WATER PARK", Color(0.9, 0.7, 0.2), "goto", "beach", 0.6)
 	_button(travel, Vector3(0, 0.72, 0), "MALL", Color(0.3, 0.3, 0.55), "goto", "city", 0.6)
 	_button(travel, Vector3(0, 0.54, 0), "CAVES", Color(0.45, 0.3, 0.7), "goto", "caves", 0.6)
 	_button(travel, Vector3(0, 0.36, 0), "SCHOOL", Color(0.8, 0.35, 0.3), "goto", "school", 0.6)
+	_button(travel, Vector3(0, 0.18, 0), "CAMERA", Color(0.2, 0.55, 0.6), "camtoggle", null, 0.6)
 	_text("CITY", Vector3(0, HIGH + 2.4, -(STUMP - 0.05)), build_root, 0.006)
 	_text("FOREST", Vector3(0, HIGH + 2.4, STUMP - 0.05), build_root, 0.006).rotation.y = PI
 
@@ -2704,7 +2731,7 @@ func _check_buttons() -> void:
 			for k in buttons.size():
 				var b: Dictionary = buttons[k]
 				var node: Node3D = b.node
-				if not node.is_visible_in_tree() or (i == 0 and mod_menu.is_ancestor_of(node)):
+				if not node.is_visible_in_tree() or (i == 0 and mod_menu.is_ancestor_of(node)) or (i == cam_held and cam_node.is_ancestor_of(node)):
 					continue          # the mod menu rides on the left hand
 				var local: Vector3 = node.to_local(hands[i].global_position)
 				var half: Vector3 = b.half
@@ -5836,10 +5863,11 @@ func _glide(delta: float) -> void:
 	v.y = clampf(v.y, -30.0, 14.0)
 	player.velocity = v
 
-# ---------- A LIV-STYLE CAMERA: a handheld camera with a live screen, works in every map ----------
-# Grab it with grip, pull the trigger while holding it to change the view:
-#   HANDHELD (what the lens sees), SELFIE, THIRD PERSON, FIRST PERSON (smoothed), FIXED (stays put)
-# The head you see in selfie and third person is drawn only for the camera, never in your own view.
+# ---------- A CAMERA TABLET (like LCK): photos, videos, selfie / first person / third person ----------
+# Everyone can use it: CAMERA on the stump travel board, the CAMERA command on the PC, or the mod menu.
+# Grab the tablet by a handle with grip, touch the keys with your other paw.
+# The tablet films a cat with your colour, your cosmetics, your paws and your wings, never in your own view.
+# Videos are MJPEG .avi files and photos .jpg files, saved in the game's recordings folder on the headset.
 
 func _layers(node: Node, bits: int) -> void:
 	if node is VisualInstance3D:
@@ -5847,66 +5875,236 @@ func _layers(node: Node, bits: int) -> void:
 	for c in node.get_children():
 		_layers(c, bits)
 
+func _cam_key(pos: Vector3, w: float, h: float, words: String, c: Color, action: String, value: Variant) -> MeshInstance3D:
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(w, h, 0.02)
+	var paint := StandardMaterial3D.new()      # its own material: the colour changes with the state
+	paint.albedo_color = c
+	var node := _mesh(mesh, paint, pos, cam_node)
+	if words != "":
+		_text(words, Vector3(0, 0, 0.012), node, 0.0011)
+	buttons.append({"node": node, "half": mesh.size / 2.0, "action": action, "value": value, "down": [false, false]})
+	return node
+
 func _build_camera() -> void:
 	cam_view = SubViewport.new()
-	cam_view.size = Vector2i(576, 324)
+	cam_view.size = Vector2i(640, 360)
+	cam_view.msaa_3d = Viewport.MSAA_DISABLED
 	cam_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(cam_view)
 	cam_eye = Camera3D.new()
-	cam_eye.fov = 80.0
+	cam_eye.fov = float(cam_fov)
 	cam_eye.cull_mask = 3
 	cam_view.add_child(cam_eye)
 	cam_node = Node3D.new()
 	cam_node.visible = false
 	add_child(cam_node)
-	var dark := _material(Color(0.12, 0.12, 0.14))
-	var body_box := BoxMesh.new()
-	body_box.size = Vector3(0.3, 0.18, 0.1)
-	_mesh(body_box, dark, Vector3.ZERO, cam_node)
-	var barrel := CylinderMesh.new()
-	barrel.top_radius = 0.05
-	barrel.bottom_radius = 0.058
-	barrel.height = 0.08
-	var lens := _mesh(barrel, dark, Vector3(0, 0, -0.085), cam_node)
-	lens.rotation.x = PI / 2.0
-	_ball(0.04, _material(Color(0.2, 0.35, 0.6)), Vector3(0, 0, -0.125), cam_node)
-	_ball(0.012, _glow(Color(1.0, 0.1, 0.1)), Vector3(0.12, 0.07, -0.05), cam_node)
+	var dark := _material(Color(0.07, 0.07, 0.08))
+	var frame := BoxMesh.new()
+	frame.size = Vector3(0.64, 0.36, 0.03)
+	_mesh(frame, dark, Vector3.ZERO, cam_node)
+	for side in [-1.0, 1.0]:
+		var handle := BoxMesh.new()
+		handle.size = Vector3(0.05, 0.22, 0.06)
+		_mesh(handle, dark, Vector3(side * 0.345, 0.0, 0.0), cam_node)
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.28, 0.158)
+	quad.size = Vector2(0.32, 0.18)
 	var glass := StandardMaterial3D.new()
 	glass.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	glass.albedo_texture = cam_view.get_texture()
-	_mesh(quad, glass, Vector3(0, 0, 0.0505), cam_node)
-	cam_label = _text("", Vector3(0, 0.15, 0.0), cam_node, 0.0016)
+	_mesh(quad, glass, Vector3(-0.115, 0.0, 0.0155), cam_node)
+	for m in 3:
+		cam_tabs.append(_cam_key(Vector3(-0.22 + m * 0.11, 0.125, 0.015), 0.105, 0.05, CAM_MODES[m], Color(0.2, 0.2, 0.23), "camview", m))
+	_text("FOV", Vector3(0.19, 0.148, 0.0155), cam_node, 0.0011)
+	_cam_key(Vector3(0.12, 0.105, 0.015), 0.05, 0.04, "-", Color(0.2, 0.2, 0.23), "camfov", -5)
+	_cam_key(Vector3(0.26, 0.105, 0.015), 0.05, 0.04, "+", Color(0.2, 0.2, 0.23), "camfov", 5)
+	cam_fov_label = _text("80", Vector3(0.19, 0.105, 0.0155), cam_node, 0.0013)
+	_text("SMOOTHING", Vector3(0.19, 0.06, 0.0155), cam_node, 0.0011)
+	_cam_key(Vector3(0.12, 0.02, 0.015), 0.05, 0.04, "-", Color(0.2, 0.2, 0.23), "camsmooth", -1)
+	_cam_key(Vector3(0.26, 0.02, 0.015), 0.05, 0.04, "+", Color(0.2, 0.2, 0.23), "camsmooth", 1)
+	cam_smooth_label = _text("4", Vector3(0.19, 0.02, 0.0155), cam_node, 0.0013)
+	_cam_key(Vector3(0.19, -0.045, 0.015), 0.2, 0.045, "FLIP", Color(0.2, 0.2, 0.23), "camflip", null)
+	_cam_key(Vector3(-0.235, -0.135, 0.015), 0.11, 0.05, "PHOTO", Color(0.15, 0.4, 0.5), "camphoto", null)
+	cam_rec_key = _cam_key(Vector3(0.19, -0.135, 0.015), 0.2, 0.05, "RECORD", Color(0.7, 0.1, 0.1), "camrec", null)
+	cam_status = _text("", Vector3(-0.07, -0.135, 0.0155), cam_node, 0.0011)
 	_layers(cam_node, 4)
-	# the head the camera sees you with
-	cam_head = Node3D.new()
-	cam_head.visible = false
-	add_child(cam_head)
-	_ball(0.17, _material(Color(1.0, 0.55, 0.1)), Vector3.ZERO, cam_head)
-	for side in [-1.0, 1.0]:
-		_ball(0.03, _material(Color(0.05, 0.05, 0.05)), Vector3(side * 0.07, 0.03, -0.15), cam_head)
-		var ear := _ball(0.06, _material(Color(1.0, 0.55, 0.1)), Vector3(side * 0.11, 0.15, 0.0), cam_head)
-		ear.scale = Vector3(0.7, 1.2, 0.5)
-	_layers(cam_head, 2)
+	# the cat the camera sees: the real cat model, your colour, cosmetics and paws
+	cam_avatar = _critter(skin)
+	cam_avatar.visible = false
+	add_child(cam_avatar)
+	cam_avatar.get_node("PawL").top_level = true
+	cam_avatar.get_node("PawR").top_level = true
+	_layers(cam_avatar, 2)
 
 func _toggle_camera() -> void:
+	if cam_on and cam_rec:
+		_cam_stop()
 	cam_on = not cam_on
 	cam_node.visible = cam_on
-	cam_head.visible = cam_on and cam_mode != 3
+	cam_avatar.visible = cam_on
 	cam_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if cam_on else SubViewport.UPDATE_DISABLED
 	cam_held = -1
 	camera.cull_mask = (0xFFFFF & ~2) if cam_on else 0xFFFFF
 	if cam_on:
 		_camera_bring()
-		cam_eye.global_transform = cam_node.global_transform
+		cam_eye.global_transform = Transform3D(Basis.IDENTITY, camera.global_position)
 
-# the camera floats in front of you, screen towards you
+# the tablet floats in front of you, screen towards you
 func _camera_bring() -> void:
 	var ahead := -camera.global_basis.z
 	ahead.y = 0.0
 	ahead = ahead.normalized() if ahead.length() > 0.01 else Vector3.FORWARD
-	cam_node.global_transform = Transform3D(Basis(Vector3.UP, atan2(-ahead.x, -ahead.z)), camera.global_position + ahead * 0.6 + Vector3(0, -0.2, 0))
+	cam_node.global_transform = Transform3D(Basis(Vector3.UP, atan2(-ahead.x, -ahead.z)), camera.global_position + ahead * 0.7 + Vector3(0, -0.25, 0))
+
+# ---- recording: an MJPEG .avi, written frame by frame ----
+
+func _cam_dir() -> String:
+	DirAccess.make_dir_recursive_absolute("user://recordings")
+	return "user://recordings"
+
+func _cam_stamp() -> String:
+	return Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
+
+func _cc(file: FileAccess, code: String) -> void:
+	file.store_buffer(code.to_ascii_buffer())
+
+func _avi_header(f: FileAccess, w: int, h: int) -> void:
+	_cc(f, "RIFF")
+	f.store_32(0)
+	_cc(f, "AVI ")
+	_cc(f, "LIST")
+	f.store_32(192)
+	_cc(f, "hdrl")
+	_cc(f, "avih")
+	f.store_32(56)
+	for v in [66667, 0, 0, 0x10, 0, 0, 1, 0, w, h, 0, 0, 0, 0]:
+		f.store_32(v)
+	_cc(f, "LIST")
+	f.store_32(116)
+	_cc(f, "strl")
+	_cc(f, "strh")
+	f.store_32(56)
+	_cc(f, "vids")
+	_cc(f, "MJPG")
+	f.store_32(0)
+	f.store_16(0)
+	f.store_16(0)
+	f.store_32(0)
+	f.store_32(1000)
+	f.store_32(15000)
+	f.store_32(0)
+	f.store_32(0)
+	f.store_32(0)
+	f.store_32(0xFFFFFFFF)
+	f.store_32(0)
+	f.store_16(0)
+	f.store_16(0)
+	f.store_16(w)
+	f.store_16(h)
+	_cc(f, "strf")
+	f.store_32(40)
+	f.store_32(40)
+	f.store_32(w)
+	f.store_32(h)
+	f.store_16(1)
+	f.store_16(24)
+	_cc(f, "MJPG")
+	f.store_32(w * h * 3)
+	for v in 4:
+		f.store_32(0)
+	_cc(f, "LIST")
+	f.store_32(4)
+	_cc(f, "movi")
+
+func _avi_frame(jpeg: PackedByteArray) -> void:
+	_cc(cam_file, "00dc")
+	cam_file.store_32(jpeg.size())
+	cam_file.store_buffer(jpeg)
+	if jpeg.size() % 2 == 1:
+		cam_file.store_8(0)
+	cam_sizes.append(jpeg.size())
+
+func _avi_finish(fps: float) -> void:
+	var f := cam_file
+	var movi_end := f.get_position()
+	_cc(f, "idx1")
+	f.store_32(cam_sizes.size() * 16)
+	var offset := 4
+	var biggest := 0
+	for k in cam_sizes.size():
+		var n: int = cam_sizes[k]
+		_cc(f, "00dc")
+		f.store_32(0x10)
+		f.store_32(offset)
+		f.store_32(n)
+		offset += 8 + n + (n % 2)
+		biggest = maxi(biggest, n)
+	var total := f.get_position()
+	f.seek(4)
+	f.store_32(total - 8)
+	f.seek(32)
+	f.store_32(int(1000000.0 / fps))
+	f.seek(48)
+	f.store_32(cam_sizes.size())
+	f.seek(60)
+	f.store_32(biggest)
+	f.seek(132)
+	f.store_32(int(fps * 1000.0))
+	f.seek(140)
+	f.store_32(cam_sizes.size())
+	f.seek(144)
+	f.store_32(biggest)
+	f.seek(216)
+	f.store_32(movi_end - 220)
+	f.close()
+
+func _cam_start() -> bool:
+	cam_path = "%s/ClaudeTag_%s.avi" % [_cam_dir(), _cam_stamp()]
+	cam_file = FileAccess.open(cam_path, FileAccess.WRITE_READ)
+	if cam_file == null:
+		cam_note = "CAN'T SAVE VIDEOS HERE"
+		cam_note_time = 4.0
+		return false
+	_avi_header(cam_file, cam_view.size.x, cam_view.size.y)
+	cam_sizes.clear()
+	cam_clock = 0.0
+	cam_started = Time.get_ticks_msec()
+	cam_rec = true
+	return true
+
+func _cam_stop() -> void:
+	if not cam_rec:
+		return
+	cam_rec = false
+	var seconds := maxf((Time.get_ticks_msec() - cam_started) / 1000.0, 0.1)
+	_avi_finish(clampf(cam_sizes.size() / seconds, 1.0, 30.0))
+	cam_note = "SAVED %s" % cam_path.get_file()
+	cam_note_time = 6.0
+
+func _cam_record_toggle() -> void:
+	if cam_rec:
+		_cam_stop()
+	else:
+		_cam_start()
+	_play("click", cam_node.global_position)
+
+func _cam_grab() -> Image:
+	var image := cam_view.get_texture().get_image()
+	if image == null or image.is_empty():
+		return null
+	image.convert(Image.FORMAT_RGB8)
+	return image
+
+func _cam_photo() -> void:
+	var image := _cam_grab()
+	if image == null:
+		cam_note = "NO PICTURE YET"
+	else:
+		var path := "%s/ClaudeTag_%s.jpg" % [_cam_dir(), _cam_stamp()]
+		image.save_jpg(path, 0.9)
+		cam_note = "SAVED %s" % path.get_file()
+		_play("click", cam_node.global_position)
+	cam_note_time = 4.0
 
 func _camera_frame(delta: float) -> void:
 	if not cam_on:
@@ -5917,50 +6115,87 @@ func _camera_frame(delta: float) -> void:
 	ahead = ahead.normalized() if ahead.length() > 0.01 else Vector3.FORWARD
 	cam_yaw = lerp_angle(cam_yaw, atan2(-ahead.x, -ahead.z), 1.0 - exp(-2.5 * delta))
 	var flat := Vector3(-sin(cam_yaw), 0.0, -cos(cam_yaw))
-	# pick it up with grip, let go and it hangs in the air where it is
+	# pick the tablet up by a handle with grip; let go and it hangs in the air
 	for i in 2:
 		if not hands[i].visible:
 			if cam_held == i:
 				cam_held = -1
 			continue
-		if cam_held == -1 and grips[i] > 0.6 and hands[i].global_position.distance_to(cam_node.global_position) < 0.25:
+		if cam_held == -1 and grips[i] > 0.6 and hands[i].global_position.distance_to(cam_node.global_position) < 0.5:
 			cam_held = i
-			cam_trig = trigger[i] > 0.6
 			_buzz(i, 0.4, 0.06)
 		elif cam_held == i and grips[i] < 0.4:
 			cam_held = -1
 	if cam_held >= 0:
 		var hand := hands[cam_held]
-		cam_node.global_transform = Transform3D(hand.global_basis.orthonormalized(), hand.global_position + hand.global_basis * Vector3(0, 0.02, -0.1))
-		var pulled: bool = trigger[cam_held] > 0.6
-		if pulled and not cam_trig:
-			cam_mode = (cam_mode + 1) % CAM_MODES.size()
-			cam_head.visible = cam_mode != 3
-			_play("click", cam_node.global_position)
-			_buzz(cam_held, 0.5, 0.08)
-		cam_trig = pulled
+		var toward := head - hand.global_position
+		var z := toward.normalized() if toward.length() > 0.05 else Vector3.BACK
+		var x := Vector3.UP.cross(z).normalized()
+		var y := z.cross(x)
+		# the left hand holds the left handle, the right hand the right one
+		var centre := hand.global_position + x * (0.345 if cam_held == 0 else -0.345)
+		cam_node.global_transform = Transform3D(Basis(x, y, z), centre)
 	elif cam_node.global_position.distance_to(head) > 8.0:
 		_camera_bring()     # you walked or teleported away: it follows you
+	# where the lens is
+	var sgn := -1.0 if cam_flip else 1.0
 	var goal := cam_eye.global_transform
 	match cam_mode:
 		0:
-			goal = cam_node.global_transform
+			goal = Transform3D(Basis.IDENTITY, head + flat * 1.7 * sgn + Vector3(0, 0.15, 0)).looking_at(head, Vector3.UP)
 		1:
-			goal = Transform3D(Basis.IDENTITY, head + flat * 1.7 + Vector3(0, 0.15, 0)).looking_at(head, Vector3.UP)
-		2:
-			goal = Transform3D(Basis.IDENTITY, head - flat * 2.2 + Vector3(0, 0.55, 0)).looking_at(head + flat * 2.0, Vector3.UP)
-		3:
 			goal = camera.global_transform
-	var rate: float = [12.0, 14.0, 5.0, 5.0, 1.0][cam_mode]
-	var k := 1.0 - exp(-rate * delta)
+			if cam_flip:
+				goal.basis = goal.basis * Basis(Vector3.UP, PI)
+		2:
+			goal = Transform3D(Basis.IDENTITY, head - flat * 2.2 * sgn + Vector3(0, 0.55, 0)).looking_at(head + flat * 2.0 * sgn, Vector3.UP)
+	cam_eye.fov = float(cam_fov)
+	var k := 1.0 - exp(-60.0 * pow(0.7, cam_smooth) * delta)
 	var cur := cam_eye.global_transform
 	var turned := Quaternion(cur.basis.orthonormalized()).slerp(Quaternion(goal.basis.orthonormalized()), k)
 	cam_eye.global_transform = Transform3D(Basis(turned), cur.origin.lerp(goal.origin, k))
-	cam_head.global_transform = Transform3D(camera.global_basis.orthonormalized(), head)
-	cam_head.visible = cam_mode != 3
-	var words: String = CAM_MODES[cam_mode] + "\ntrigger: switch view"
-	if cam_label.text != words:
-		cam_label.text = words
+	# the cat in front of the lens
+	var root := cam_avatar
+	root.position = Vector3(head.x, head.y - 0.74, head.z)
+	root.rotation.y = atan2(ahead.x, ahead.z)
+	for c in root.get_children():
+		c.visible = cam_mode != 1 or c.name == "PawL" or c.name == "PawR" or c.name == "Gear"
+	for k2 in 2:
+		var paw: Node3D = root.get_node("PawL" if k2 == 0 else "PawR")
+		if hands[k2].visible:
+			paw.global_position = hands[k2].global_position
+			paw.global_basis = hands[k2].global_basis
+		else:
+			paw.global_position = root.global_position + root.global_basis * Vector3(0.3 if k2 == 0 else -0.3, 0.24, 0.1)
+			paw.global_basis = root.global_basis * Basis(Vector3.UP, PI)
+	var key := str(worn)
+	if key != cam_worn_key:
+		cam_worn_key = key
+		_dress(root, worn)
+		_layers(root, 2)
+	# recording: about 15 pictures a second
+	if cam_rec:
+		cam_clock += delta
+		if cam_clock >= 1.0 / 15.0:
+			cam_clock = fmod(cam_clock, 1.0 / 15.0)
+			var image := _cam_grab()
+			if image != null:
+				_avi_frame(image.save_jpg_to_buffer(0.75))
+		if Time.get_ticks_msec() - cam_started > 300000:
+			_cam_stop()       # five minutes is enough for one file
+	# the tablet's screen
+	for m in cam_tabs.size():
+		((cam_tabs[m] as MeshInstance3D).material_override as StandardMaterial3D).albedo_color = Color(0.3, 0.5, 0.9) if m == cam_mode else Color(0.2, 0.2, 0.23)
+	cam_fov_label.text = str(cam_fov)
+	cam_smooth_label.text = str(cam_smooth)
+	((cam_rec_key.material_override) as StandardMaterial3D).albedo_color = Color(1.0, 0.15, 0.15) if cam_rec else Color(0.7, 0.1, 0.1)
+	(cam_rec_key.get_child(0) as Label3D).text = "STOP" if cam_rec else "RECORD"
+	cam_note_time -= delta
+	var words := cam_note if cam_note_time > 0.0 else ""
+	if cam_rec:
+		var seconds := int((Time.get_ticks_msec() - cam_started) / 1000)
+		words = "REC %d:%02d" % [seconds / 60, seconds % 60]
+	cam_status.text = words
 
 # ---------- free food and goodies in the mall ----------
 
