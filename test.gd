@@ -140,6 +140,7 @@ func run() -> void:
 			page.visible = page.is_ancestor_of(b.node)
 		if b.action in ["rmute", "rreport", "rgift", "devroom", "wear", "need"]:
 			b.node.visible = true
+		game.cam_node.visible = game.cam_node.is_ancestor_of(b.node)
 		if b.value is String and b.value == "ADMIN":
 			b.node.visible = true       # only shown to developers, who we are not pretending to be
 		game.hands[1].global_position = b.node.global_position
@@ -150,6 +151,12 @@ func run() -> void:
 		if not b.down[1]:
 			print("FAIL untouched key: %s %s shown=%s" % [b.action, b.value, b.node.is_visible_in_tree()])
 	expect(pressed == game.buttons.size(), "all %d keys can be touched" % game.buttons.size())
+	if game.cam_rec:
+		game._cam_stop()
+	if game.cam_on:
+		game._toggle_camera()
+	game.cam_node.visible = false
+	game.cam_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	game.mod_menu.visible = false
 	game._show_menu("title")
 	game.player.position = game.STUMP_AT + Vector3(0, game.HIGH + 0.75, 0)
