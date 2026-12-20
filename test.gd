@@ -847,6 +847,7 @@ func run() -> void:
 	game._teleport(game.HORROR_AT + Vector3(0, 0.75, -6))
 	await ticks(10)
 	expect(game.hearts == 2, "the hurt box takes a heart (%d)" % game.hearts)
+	expect(game.cam_avatar.get_node_or_null("Wounds") != null and game.cam_avatar.get_node("Wounds").get_child_count() > 3, "cuts and wounds show on the body after being hurt")
 	await ticks(60)
 	expect(game.hearts == 2, "and not another one straight away")
 	await ticks(90)
@@ -854,6 +855,7 @@ func run() -> void:
 	game._teleport(game.HORROR_AT + Vector3(-8, 0.75, -6))
 	await ticks(200)
 	expect(game.hearts == 3, "the heal box gives hearts back (%d)" % game.hearts)
+	expect(game.cam_avatar.get_node_or_null("Wounds") == null, "and the wounds heal")
 	game.sanity = 50
 	game._teleport(game.HORROR_AT + Vector3(8, 0.75, -6))
 	await ticks(144)
@@ -863,7 +865,7 @@ func run() -> void:
 	game._teleport(game.HORROR_AT + Vector3(0, 0.75, -6))
 	await ticks(10)
 	expect(game.hearts == 0 and game.horror_dead > 0.0, "no hearts left means you die")
-	expect(game.gore_pieces.size() > 40, "dying to the hurt box bursts you into organs (%d pieces)" % game.gore_pieces.size())
+	expect(game.gore_pieces.size() > 150, "dying to the hurt box bursts you into organs (%d pieces)" % game.gore_pieces.size())
 	var d_spot: Vector3 = game.player.global_position
 	for k in 40:
 		game.player.velocity = Vector3(6.0, 0.0, 4.0)
@@ -877,7 +879,7 @@ func run() -> void:
 	expect(g_rest > game.gore_pieces.size() / 2 and game.gore_root.get_child_count() > game.gore_pieces.size(), "the pieces land and leave blood on the floor")
 	await ticks(250)
 	expect(game.hearts == 3 and game.player.global_position.distance_to(game.HORROR_AT + game.HORROR_SPAWN) < 2.0, "and you wake up at the start with 3 hearts")
-	expect(game.gore_pieces.is_empty(), "the gore is cleaned away when you wake up")
+	expect(game.gore_pieces.is_empty() and game.hands[0].scale.x == 1.0 and game.gore_screen.get_child_count() == 0, "the gore is cleaned away when you wake up")
 	game.gore_on = false
 	game.hearts = 1
 	game.horror_hurt = 0.0

@@ -401,6 +401,13 @@ var horror_lock := Vector3.ZERO
 var gore_on := true
 var gore_root: Node3D
 var gore_pieces: Array = []
+var gore_splats := 0
+var gore_wave: MeshInstance3D
+var gore_wave_t := 0.0
+var gore_pool: MeshInstance3D
+var gore_pool_t := 0.0
+var gore_screen: Node3D
+var wound_level := 0
 var warn_gore: Label3D
 var horror_flash := 0.0
 var horror_zones: Array = []
@@ -4075,9 +4082,88 @@ func _organ(kind: String) -> Node3D:
 			_mesh(shaft, bone, Vector3.ZERO, root)
 			_ball(0.024, bone, Vector3(0, 0.125, 0), root)
 			_ball(0.024, bone, Vector3(0, -0.125, 0), root)
+		"strip":
+			var ribbon := BoxMesh.new()
+			ribbon.size = Vector3(0.22, 0.015, 0.05)
+			_mesh(ribbon, _material(Color(0.8, 0.1, 0.15)), Vector3.ZERO, root)
 		_:
 			_ball(0.05, _material(Color(0.6, 0.12, 0.1)), Vector3.ZERO, root).scale = Vector3(1.0, 0.8, 1.2)
 	return root
+
+# ---- wounds on the body: more cuts the fewer hearts you have ----
+
+func _wound_cat(cat: Node3D, level: int, min_size: float, cut_size: float) -> void:
+	var old := cat.get_node_or_null("Wounds")
+	if old:
+		cat.remove_child(old)
+		old.queue_free()
+	if level <= 0:
+		return
+	var parts: Array = []
+	for child in cat.get_children():
+		if child is MeshInstance3D and (child as MeshInstance3D).mesh:
+			var box: AABB = (child as MeshInstance3D).mesh.get_aabb()
+			if maxf(box.size.x, maxf(box.size.y, box.size.z)) * (child as Node3D).scale.x >= min_size:
+				parts.append(child)
+	if parts.is_empty():
+		return
+	var holder := Node3D.new()
+	holder.name = "Wounds"
+	cat.add_child(holder)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77 + level
+	var gash := _material(Color(0.3, 0.0, 0.03))
+	var flesh := _material(Color(0.95, 0.2, 0.25))
+	var blood := _material(Color(0.55, 0.02, 0.05))
+	for k in level * 4 + 1:
+		var part: MeshInstance3D = parts[rng.randi() % parts.size()]
+		var box: AABB = part.mesh.get_aabb()
+		var half: Vector3 = (part.transform.basis * (box.size / 2.0)).abs()
+		var centre: Vector3 = part.transform * (box.position + box.size / 2.0)
+		var way := Vector3(rng.randf_range(-1.0, 1.0), rng.randf_range(-0.3, 1.0), rng.randf_range(-1.0, 1.0)).normalized()
+		var at := centre + way * half
+		var cut := Node3D.new()
+		cut.position = at
+		var up_hint := Vector3.FORWARD if absf(way.y) > 0.95 else Vector3.UP
+		cut.basis = Basis.looking_at(-way, up_hint) * Basis(Vector3.BACK, rng.randf() * PI)
+		holder.add_child(cut)
+		var slash := BoxMesh.new()
+		slash.size = Vector3(cut_size, cut_size * 0.12, cut_size * 0.08)
+		_mesh(slash, gash, Vector3.ZERO, cut)
+		var inner := BoxMesh.new()
+		inner.size = Vector3(cut_size * 0.86, cut_size * 0.05, cut_size * 0.1)
+		_mesh(inner, flesh, Vector3.ZERO, cut)
+		# blood runs down from it
+		var run := CylinderMesh.new()
+		run.top_radius = cut_size * 0.04
+		run.bottom_radius = cut_size * 0.02
+		var length := cut_size * rng.randf_range(0.6, 1.8)
+		run.height = length
+		_mesh(run, blood, at + Vector3(0, -length / 2.0, 0), holder)
+		if level >= 2 and k % 2 == 0:
+			# a deep one: a dark open hole with bone showing
+			_ball(cut_size * 0.28, gash, Vector3.ZERO, cut).scale = Vector3(1.0, 0.7, 0.25)
+			var bone := BoxMesh.new()
+			bone.size = Vector3(cut_size * 0.3, cut_size * 0.06, cut_size * 0.06)
+			_mesh(bone, _material(Color(0.95, 0.93, 0.85)), Vector3(0, 0, cut_size * 0.05), cut)
+
+func _wounds_apply(level: int) -> void:
+	for h in hands:
+		_wound_cat(h, level, 0.03, 0.045)
+	_wound_cat(cam_avatar, level, 0.12, 0.16)
+	wound_level = level
+
+# ---- the explosion ----
+
+func _gore_screen_splat() -> void:
+	if gore_screen == null:
+		gore_screen = Node3D.new()
+		camera.add_child(gore_screen)
+	var paint := _hud_mat(Color(0.5, 0.0, 0.03, 0.88))
+	for i in 16:
+		var blob := _ball(randf_range(0.04, 0.13), paint, Vector3(randf_range(-0.3, 0.3), randf_range(-0.2, 0.25), -0.4), gore_screen)
+		blob.scale = Vector3(1.0, randf_range(1.0, 1.6), 0.05)
+	_layers(gore_screen, 4)
 
 func _gore_burst(at: Vector3) -> void:
 	if not gore_on:
@@ -4085,32 +4171,108 @@ func _gore_burst(at: Vector3) -> void:
 	if gore_root == null:
 		gore_root = Node3D.new()
 		add_child(gore_root)
-	for kind in ["heart", "lung", "lung", "liver", "stomach", "gut", "gut", "eye", "eye", "bone", "bone", "bone", "bone", "chunk", "chunk", "chunk", "chunk", "chunk", "chunk"]:
+	var kinds := ["heart", "lung", "lung", "liver", "liver", "stomach", "stomach", "gut", "gut", "gut", "gut", "eye", "eye",
+		"bone", "bone", "bone", "bone", "bone", "bone", "bone", "bone", "chunk", "chunk", "chunk", "chunk", "chunk", "chunk", "chunk",
+		"chunk", "chunk", "chunk", "chunk", "chunk", "chunk", "strip", "strip", "strip", "strip", "strip", "strip"]
+	for kind in kinds:
 		var node := _organ(kind)
 		node.position = at
 		gore_root.add_child(node)
-		var way := Vector3(randf_range(-1.0, 1.0), randf_range(0.5, 1.6), randf_range(-1.0, 1.0)).normalized()
-		gore_pieces.append({"node": node, "vel": way * randf_range(3.0, 7.5), "spin": Vector3(randf_range(-9, 9), randf_range(-9, 9), randf_range(-9, 9)), "rest": false, "r": 0.06, "drop": false})
-	for i in 40:
-		var drop := _ball(0.02, _material(Color(0.6, 0.02, 0.04)), at, gore_root)
-		var way := Vector3(randf_range(-1.0, 1.0), randf_range(0.2, 1.4), randf_range(-1.0, 1.0)).normalized()
-		gore_pieces.append({"node": drop, "vel": way * randf_range(2.0, 9.0), "spin": Vector3.ZERO, "rest": false, "r": 0.02, "drop": true})
+		_gore_launch(node, 0.06, false, randf_range(3.5, 9.0))
+	# the cat itself comes apart: head, both paws, tufts of fur
+	var head := Cats.body(skin)
+	head.scale = Vector3.ONE * 0.55
+	head.position = at
+	gore_root.add_child(head)
+	_gore_launch(head, 0.14, false, randf_range(3.0, 6.0))
+	for left in [true, false]:
+		var paw := _paw(skin, 2 if left else 0)
+		paw.position = at
+		gore_root.add_child(paw)
+		_gore_launch(paw, 0.07, false, randf_range(4.0, 8.0))
+	for i in 18:
+		var tuft := _ball(0.04, skin, at, gore_root)
+		tuft.scale = Vector3(1.0, 0.6, 1.4)
+		_gore_launch(tuft, 0.03, false, randf_range(2.0, 8.0))
+	for i in 130:
+		var drop := _ball(randf_range(0.015, 0.03), _material(Color(0.6, 0.02, 0.04)), at, gore_root)
+		_gore_launch(drop, 0.02, true, randf_range(2.0, 11.0))
+	# a flash of red and a pool that spreads under you
+	var shell := SphereMesh.new()
+	shell.radius = 0.5
+	shell.height = 1.0
+	var glow := StandardMaterial3D.new()
+	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glow.albedo_color = Color(0.9, 0.05, 0.05, 0.5)
+	glow.cull_mode = BaseMaterial3D.CULL_DISABLED
+	gore_wave = _mesh(shell, glow, at, gore_root)
+	gore_wave_t = 0.0
+	var pool := CylinderMesh.new()
+	pool.top_radius = 1.0
+	pool.bottom_radius = 1.0
+	pool.height = 0.004
+	gore_pool = _mesh(pool, _material(Color(0.35, 0.0, 0.03)), Vector3(at.x, 0.006, at.z), gore_root)
+	gore_pool.scale = Vector3(0.1, 1.0, 0.1)
+	gore_pool_t = 0.0
+	_gore_screen_splat()
+	horror_flash = 2.0
 	_play("gore", at)
-	_buzz(0, 1.0, 0.4)
-	_buzz(1, 1.0, 0.4)
+	_play("gore", at)
+	_buzz(0, 1.0, 0.6)
+	_buzz(1, 1.0, 0.6)
 	chest.visible = false
+	for h in hands:
+		h.scale = Vector3.ZERO
+	cam_avatar.visible = false
+
+func _gore_launch(node: Node3D, radius: float, drop: bool, speed: float) -> void:
+	var way := Vector3(randf_range(-1.0, 1.0), randf_range(0.4, 1.7), randf_range(-1.0, 1.0)).normalized()
+	gore_pieces.append({"node": node, "vel": way * speed, "spin": Vector3(randf_range(-10, 10), randf_range(-10, 10), randf_range(-10, 10)), "rest": false, "r": radius, "drop": drop})
 
 func _gore_clear() -> void:
 	gore_pieces.clear()
+	gore_splats = 0
+	gore_wave = null
+	gore_pool = null
 	if gore_root:
 		for child in gore_root.get_children():
 			child.queue_free()
+	if gore_screen:
+		for child in gore_screen.get_children():
+			child.queue_free()
 	chest.visible = true
+	for h in hands:
+		h.scale = Vector3.ONE
+	cam_avatar.visible = cam_on
+
+func _splat(pos: Vector3, tilt: Vector3, width: float) -> void:
+	if gore_splats >= 140:
+		return
+	gore_splats += 1
+	var pool := CylinderMesh.new()
+	pool.top_radius = width
+	pool.bottom_radius = width
+	pool.height = 0.004
+	var spot := _mesh(pool, _material(Color(0.4, 0.0, 0.03).lerp(Color(0.65, 0.02, 0.05), randf())), pos, gore_root)
+	spot.rotation = tilt
 
 func _gore_frame(delta: float) -> void:
-	var splats := 0
-	if gore_root:
-		splats = gore_root.get_child_count() - gore_pieces.size()
+	if gore_wave:
+		gore_wave_t += delta
+		gore_wave.scale = Vector3.ONE * (0.3 + gore_wave_t * 14.0)
+		(gore_wave.material_override as StandardMaterial3D).albedo_color = Color(0.9, 0.05, 0.05, maxf(0.5 - gore_wave_t * 1.4, 0.0))
+		if gore_wave_t > 0.4:
+			gore_wave.queue_free()
+			gore_wave = null
+	if gore_pool:
+		gore_pool_t += delta
+		var spread := minf(0.1 + gore_pool_t * 0.7, 1.8)
+		gore_pool.scale = Vector3(spread, 1.0, spread)
+	if gore_screen:
+		for blob in gore_screen.get_children():
+			(blob as Node3D).position.y -= delta * 0.012
+			(blob as Node3D).scale.y += delta * 0.12
 	for piece in gore_pieces:
 		if piece.rest:
 			continue
@@ -4119,13 +4281,23 @@ func _gore_frame(delta: float) -> void:
 		vel.y -= 9.8 * delta
 		node.position += vel * delta
 		node.rotation += (piece.spin as Vector3) * delta
-		# the room has walls
+		# the room has walls, and they get splattered
 		for axis in [0, 2]:
-			var lo: float = HORROR_AT.x - 15.2 if axis == 0 else HORROR_AT.z - 15.2
-			var hi: float = lo + 30.4
+			var lo: float = (HORROR_AT.x if axis == 0 else HORROR_AT.z) - 15.3
+			var hi: float = lo + 30.6
 			if node.position[axis] < lo or node.position[axis] > hi:
+				var past_low: bool = node.position[axis] < lo
 				node.position[axis] = clampf(node.position[axis], lo, hi)
-				vel[axis] *= -0.4
+				vel[axis] *= -0.35
+				if randf() < 0.5:
+					var spot := node.position
+					spot[axis] = lo + 0.02 if past_low else hi - 0.02
+					_splat(spot, Vector3(0, 0, PI / 2.0) if axis == 0 else Vector3(PI / 2.0, 0, 0), randf_range(0.06, 0.3))
+		if node.position.y > 4.9:
+			node.position.y = 4.9
+			vel.y = -absf(vel.y) * 0.2
+			if randf() < 0.5:
+				_splat(Vector3(node.position.x, 4.985, node.position.z), Vector3.ZERO, randf_range(0.08, 0.35))
 		var radius: float = piece.r
 		if node.position.y < radius:
 			node.position.y = radius
@@ -4134,18 +4306,16 @@ func _gore_frame(delta: float) -> void:
 				vel.x *= 0.7
 				vel.z *= 0.7
 				piece.spin = (piece.spin as Vector3) * 0.6
+				if not piece.drop and randf() < 0.6:
+					_splat(Vector3(node.position.x, 0.008, node.position.z), Vector3.ZERO, randf_range(0.15, 0.4))
 			else:
 				piece.rest = true
 				vel = Vector3.ZERO
-				if splats < 45 and (not piece.drop or randf() < 0.4):
-					splats += 1
-					var pool := CylinderMesh.new()
-					var width: float = randf_range(0.06, 0.16) if piece.drop else randf_range(0.2, 0.45)
-					pool.top_radius = width
-					pool.bottom_radius = width
-					pool.height = 0.004
-					_mesh(pool, _material(Color(0.4, 0.0, 0.03)), Vector3(node.position.x, 0.008, node.position.z), gore_root)
+				if not piece.drop or randf() < 0.5:
+					_splat(Vector3(node.position.x, 0.008, node.position.z), Vector3.ZERO, randf_range(0.06, 0.16) if piece.drop else randf_range(0.2, 0.5))
 		piece.vel = vel
+
+
 
 # ---------- HORROR MODE (very early test): hearts, sanity, and three boxes to try them on ----------
 # Nothing scary yet. A plain room with a HEAL box, a HURT box and a SANITY box.
@@ -4261,6 +4431,9 @@ func _horror_zone() -> String:
 	return ""
 
 func _horror_show() -> void:
+	var wanted := clampi(3 - hearts, 0, 2) if horror_dead <= 0.0 else 0
+	if wanted != wound_level:
+		_wounds_apply(wanted)
 	for i in 3:
 		var paint: StandardMaterial3D = horror_hearts[i].get_meta("paint")
 		paint.albedo_color = Color(1.0, 0.15, 0.2) if i < hearts else Color(0.25, 0.25, 0.3, 0.6)
@@ -4282,6 +4455,8 @@ func _horror_frame(delta: float) -> void:
 		horror_note.text = ""
 		if not gore_pieces.is_empty():
 			_gore_clear()
+		if wound_level != 0:
+			_wounds_apply(0)
 		return
 	_gore_frame(delta)
 	horror_flash = maxf(horror_flash - delta * 1.8, 0.0)
@@ -6909,6 +7084,7 @@ func _camera_frame(delta: float) -> void:
 	cam_eye.global_transform = Transform3D(Basis(turned), cur.origin.lerp(goal.origin, k))
 	# the cat in front of the lens
 	var root := cam_avatar
+	root.visible = not (horror_dead > 0.0 and gore_on)
 	root.position = Vector3(head.x, head.y - 0.74, head.z)
 	root.rotation.y = atan2(ahead.x, ahead.z)
 	for c in root.get_children():
