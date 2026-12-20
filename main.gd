@@ -4361,7 +4361,8 @@ func _build_mod_menu() -> void:
 	add_child(mod_menu)
 	var cyan := Color(0.25, 0.95, 1.0)
 	var amber := Color(1.0, 0.55, 0.12)
-	_hud_bar(Vector3(0, 0, -0.01), Vector2(0.98, 0.62), Color(0.01, 0.04, 0.08, 0.84))
+	var plate := _hud_bar(Vector3(0, 0, -0.01), Vector2(0.98, 0.62), Color(0.01, 0.04, 0.08, 0.84))
+	(plate.material_override as StandardMaterial3D).render_priority = 5      # always drawn first, everything else sits on top
 	_hud_bar(Vector3(0, 0.265, 0.0), Vector2(0.98, 0.07), Color(cyan.r, cyan.g, cyan.b, 0.16))
 	for edge in [-1.0, 1.0]:
 		_hud_bar(Vector3(0, edge * 0.31, 0.002), Vector2(0.98, 0.004), Color(cyan.r, cyan.g, cyan.b, 0.8))
@@ -4392,16 +4393,16 @@ func _build_mod_menu() -> void:
 		var name_label := _hud_text("", Vector3(-0.24, 0.16 - r * 0.052, 0.01), 0.0011, Color(0.85, 1.0, 1.0))
 		var state_label := _hud_text("", Vector3(0.21, 0.16 - r * 0.052, 0.01), 0.0011, cyan, HORIZONTAL_ALIGNMENT_RIGHT)
 		mod_rows.append({"name": name_label, "state": state_label})
-	mod_telemetry = _hud_text("", Vector3(0.245, 0.09, 0.01), 0.0009, cyan)
+	mod_telemetry = _hud_text("", Vector3(0.238, 0.095, 0.01), 0.0008, cyan)
 	mod_ring = Node3D.new()
-	mod_ring.position = Vector3(0.35, -0.15, 0.0)
+	mod_ring.position = Vector3(0.35, -0.185, 0.0)
 	mod_menu.add_child(mod_ring)
 	for k in 16:
-		var spoke := _hud_bar(Vector3(cos(k * TAU / 16.0), sin(k * TAU / 16.0), 0.0) * 0.06, Vector2(0.012 if k % 2 == 0 else 0.03, 0.006), amber if k % 4 == 0 else cyan, mod_ring)
+		var spoke := _hud_bar(Vector3(cos(k * TAU / 16.0), sin(k * TAU / 16.0), 0.0) * 0.045, Vector2(0.012 if k % 2 == 0 else 0.026, 0.008), amber if k % 4 == 0 else cyan, mod_ring)
 		spoke.rotation.z = k * TAU / 16.0
-	_hud_text("SYS", Vector3(0.245, -0.045, 0.01), 0.0009, cyan)
-	_hud_bar(Vector3(0.35, -0.075, 0.002), Vector2(0.2, 0.014), Color(cyan.r, cyan.g, cyan.b, 0.2))
-	mod_fps_bar = _hud_bar(Vector3(0.35, -0.075, 0.003), Vector2(1.0, 0.014), amber)
+	_hud_text("SYS", Vector3(0.245, -0.06, 0.01), 0.0008, cyan)
+	_hud_bar(Vector3(0.35, -0.09, 0.002), Vector2(0.2, 0.014), Color(cyan.r, cyan.g, cyan.b, 0.2))
+	mod_fps_bar = _hud_bar(Vector3(0.35, -0.09, 0.003), Vector2(1.0, 0.014), amber)
 	_hud_bar(Vector3(0, -0.255, 0.002), Vector2(0.98, 0.003), Color(cyan.r, cyan.g, cyan.b, 0.5))
 	_hud_text("STICK < >  PAGE      STICK ^ v  SELECT      TRIGGER  SWITCH      Y  CLOSE", Vector3(0, -0.285, 0.01), 0.0008, Color(cyan.r, cyan.g, cyan.b, 0.8), HORIZONTAL_ALIGNMENT_CENTER)
 	mod_scan = _hud_bar(Vector3(0, 0, 0.004), Vector2(0.98, 0.008), Color(cyan.r, cyan.g, cyan.b, 0.12))
