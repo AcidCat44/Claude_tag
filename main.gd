@@ -5934,6 +5934,14 @@ func _layers(node: Node, bits: int) -> void:
 	for c in node.get_children():
 		_layers(c, bits)
 
+func _cam_text(words: String, pos: Vector3, parent: Node, size: float) -> Label3D:
+	# drawn large and shrunk, so the small writing stays sharp
+	var label := _text(words, pos, parent, size / 3.0)
+	label.font_size = 96
+	label.outline_size = 12
+	label.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return label
+
 func _cam_key(pos: Vector3, w: float, h: float, words: String, c: Color, action: String, value: Variant) -> MeshInstance3D:
 	var mesh := BoxMesh.new()
 	mesh.size = Vector3(w, h, 0.02)
@@ -5941,7 +5949,7 @@ func _cam_key(pos: Vector3, w: float, h: float, words: String, c: Color, action:
 	paint.albedo_color = c
 	var node := _mesh(mesh, paint, pos, cam_node)
 	if words != "":
-		_text(words, Vector3(0, 0, 0.012), node, 0.0011)
+		_cam_text(words, Vector3(0, 0, 0.012), node, 0.0011)
 	buttons.append({"node": node, "half": mesh.size / 2.0, "action": action, "value": value, "down": [false, false]})
 	return node
 
@@ -5974,18 +5982,18 @@ func _build_camera() -> void:
 	_mesh(quad, glass, Vector3(-0.115, 0.0, 0.0155), cam_node)
 	for m in 3:
 		cam_tabs.append(_cam_key(Vector3(-0.22 + m * 0.11, 0.125, 0.015), 0.105, 0.05, CAM_MODES[m], Color(0.2, 0.2, 0.23), "camview", m))
-	_text("FOV", Vector3(0.19, 0.148, 0.0155), cam_node, 0.0011)
+	_cam_text("FOV", Vector3(0.19, 0.148, 0.0155), cam_node, 0.0011)
 	_cam_key(Vector3(0.12, 0.105, 0.015), 0.05, 0.04, "-", Color(0.2, 0.2, 0.23), "camfov", -5)
 	_cam_key(Vector3(0.26, 0.105, 0.015), 0.05, 0.04, "+", Color(0.2, 0.2, 0.23), "camfov", 5)
-	cam_fov_label = _text("80", Vector3(0.19, 0.105, 0.0155), cam_node, 0.0013)
-	_text("SMOOTHING", Vector3(0.19, 0.06, 0.0155), cam_node, 0.0011)
+	cam_fov_label = _cam_text("80", Vector3(0.19, 0.105, 0.0155), cam_node, 0.0013)
+	_cam_text("SMOOTHING", Vector3(0.19, 0.06, 0.0155), cam_node, 0.0011)
 	_cam_key(Vector3(0.12, 0.02, 0.015), 0.05, 0.04, "-", Color(0.2, 0.2, 0.23), "camsmooth", -1)
 	_cam_key(Vector3(0.26, 0.02, 0.015), 0.05, 0.04, "+", Color(0.2, 0.2, 0.23), "camsmooth", 1)
-	cam_smooth_label = _text("4", Vector3(0.19, 0.02, 0.0155), cam_node, 0.0013)
+	cam_smooth_label = _cam_text("4", Vector3(0.19, 0.02, 0.0155), cam_node, 0.0013)
 	_cam_key(Vector3(0.19, -0.045, 0.015), 0.2, 0.045, "FLIP", Color(0.2, 0.2, 0.23), "camflip", null)
 	_cam_key(Vector3(-0.235, -0.135, 0.015), 0.11, 0.05, "PHOTO", Color(0.15, 0.4, 0.5), "camphoto", null)
 	cam_rec_key = _cam_key(Vector3(0.19, -0.135, 0.015), 0.2, 0.05, "RECORD", Color(0.7, 0.1, 0.1), "camrec", null)
-	cam_status = _text("", Vector3(-0.07, -0.135, 0.0155), cam_node, 0.0011)
+	cam_status = _cam_text("", Vector3(-0.07, -0.135, 0.0155), cam_node, 0.0011)
 	_layers(cam_node, 4)
 	# the cat the camera sees: the real cat model, your colour, cosmetics and paws
 	cam_avatar = _critter(skin)
@@ -6224,7 +6232,9 @@ func _camera_frame(delta: float) -> void:
 		if hands[k2].visible:
 			paw.global_position = hands[k2].global_position
 			paw.global_basis = hands[k2].global_basis
+			_curl(paw, trigger[k2], grips[k2])      # the same curled fingers you see on your own paws
 		else:
+			_curl(paw, 0.0, 0.0)
 			paw.global_position = root.global_position + root.global_basis * Vector3(0.3 if k2 == 0 else -0.3, 0.24, 0.1)
 			paw.global_basis = root.global_basis * Basis(Vector3.UP, PI)
 	var key := str(worn)
