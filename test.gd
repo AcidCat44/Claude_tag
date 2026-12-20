@@ -826,4 +826,37 @@ func run() -> void:
 	game._mod_frame(0.016)
 	game.mod_menu.visible = false
 
+	# horror mode, early test
+	game._press("menu_horror", null)
+	await ticks(10)
+	expect(game.area == game.Area.HORROR and game.hearts == 3 and game.sanity == 100 and game.horror_hud.visible, "the main menu starts horror mode with 3 hearts and full sanity")
+	game._horror_frame(121.0)
+	expect(game.sanity == 99, "sanity falls 1%% every 2 minutes (%d)" % game.sanity)
+	game._horror_frame(100.0)
+	expect(game.sanity == 99, "not before the 2 minutes are up")
+	game._teleport(game.HORROR_AT + Vector3(0, 0.75, -6))
+	await ticks(10)
+	expect(game.hearts == 2, "the hurt box takes a heart (%d)" % game.hearts)
+	await ticks(60)
+	expect(game.hearts == 2, "and not another one straight away")
+	await ticks(90)
+	expect(game.hearts == 1, "the next heart goes after 1.5 seconds (%d)" % game.hearts)
+	game._teleport(game.HORROR_AT + Vector3(-8, 0.75, -6))
+	await ticks(200)
+	expect(game.hearts == 3, "the heal box gives hearts back (%d)" % game.hearts)
+	game.sanity = 50
+	game._teleport(game.HORROR_AT + Vector3(8, 0.75, -6))
+	await ticks(144)
+	expect(game.sanity >= 55 and game.sanity <= 65, "the sanity box gives sanity back (%d)" % game.sanity)
+	game.hearts = 1
+	game.horror_hurt = 0.0
+	game._teleport(game.HORROR_AT + Vector3(0, 0.75, -6))
+	await ticks(10)
+	expect(game.hearts == 0 and game.horror_dead > 0.0, "no hearts left means you die")
+	await ticks(250)
+	expect(game.hearts == 3 and game.player.global_position.distance_to(game.HORROR_AT + game.HORROR_SPAWN) < 2.0, "and you wake up at the start with 3 hearts")
+	game._teleport(game.STUMP_AT + Vector3(0, game.HIGH + 0.75, 0))
+	await ticks(10)
+	expect(not game.horror_hud.visible, "the horror HUD goes away outside horror mode")
+
 	quit(1 if failed else 0)

@@ -16,7 +16,7 @@ const CITY_LONG := 64.0
 const CITY_HALF := 22.0
 const CEILING := 16.0
 const SKY := Vector3(0, 40, 0)     # the tutorial room, above everything
-enum Area { FOREST, CITY, SKY_ROOM, MENU, SHORE, CAVE, SCHOOL, SKYLANDS }
+enum Area { FOREST, CITY, SKY_ROOM, MENU, SHORE, CAVE, SCHOOL, SKYLANDS, HORROR }
 const MENU_AT := Vector3(0, 100, 0)
 const LAVENDER := Color(0.68, 0.68, 0.82)
 const STUMP := 4.0          # inner radius of the clubhouse
@@ -78,6 +78,8 @@ const CAVE_AT := Vector3(500, 0, 0)
 const SCHOOL_AT := Vector3(-600, 0, 0)
 const SCHOOL_SPAWN := Vector3(-33.0, 0.75, 0.0)
 const SKYLANDS_AT := Vector3(0, 0, -600)
+const HORROR_AT := Vector3(0, 0, 800)
+const HORROR_SPAWN := Vector3(0, 0.75, 10)
 const SKYLANDS_SPAWN := Vector3(0, 0.75, 3.0)
 const MINE_Y := -60.0
 const MINE_N := 5
@@ -388,6 +390,21 @@ var developer := false        # typed the developer phrase
 var mod_menu: Node3D
 var mod_status: Label3D
 var set_menu: Node3D
+var hearts := 3
+var sanity := 100
+var sanity_clock := 0.0
+var sanity_acc := 0.0
+var horror_hurt := 0.0
+var horror_heal := 0.0
+var horror_dead := 0.0
+var horror_flash := 0.0
+var horror_zones: Array = []
+var horror_hud: Node3D
+var horror_hearts: Array = []
+var horror_fill: MeshInstance3D
+var horror_text: Label3D
+var horror_flash_quad: MeshInstance3D
+var horror_note: Label3D
 var mod_tab := 0
 var mod_row := 0
 var mod_data: Array = []
@@ -733,6 +750,12 @@ func _press(action: String, value: Variant) -> void:
 			_after_menu()
 		"menu_vessel":
 			_show_menu("name")
+		"menu_horror":
+			_ensure_name()
+			_show_menu("title")
+			_hide_lasers()
+			_teleport(HORROR_AT + HORROR_SPAWN)
+			_horror_start()
 		"vletter":
 			if player_name.length() < 12:
 				player_name += value
@@ -1341,6 +1364,10 @@ func _sky() -> void:
 		colour = Color(0.85, 0.88, 0.92)
 		density = 0.001
 		ambient = Color(1.0, 1.0, 1.0)
+	if area == Area.HORROR:
+		colour = Color(0.75, 0.78, 0.85)
+		density = 0.001
+		ambient = Color(0.9, 0.92, 1.0)
 	if area == Area.SKYLANDS:
 		colour = Color(0.45, 0.7, 1.0)
 		density = 0.0012
@@ -1350,7 +1377,7 @@ func _sky() -> void:
 		density = 0.018
 		ambient = Color(0.2, 0.2, 0.3)
 	if sun_light:
-		sun_light.light_energy = 0.0 if area == Area.CAVE else (0.5 if area == Area.CITY or area == Area.SCHOOL else 0.9)
+		sun_light.light_energy = 0.0 if area == Area.CAVE else (0.5 if area == Area.CITY or area == Area.SCHOOL or area == Area.HORROR else 0.9)
 	sky.background_color = colour
 	sky.fog_light_color = colour
 	sky.fog_density = density
@@ -2492,8 +2519,10 @@ func _build_stump() -> void:
 	lab_fs = Win11.make_fs()
 	_build_school()
 	_build_skylands()
+	_build_horror()
 	_build_wings()
 	_build_camera()
+	_build_horror_hud()
 
 func _screen_label(pos: Vector3, parent: Node, size: float, ink := Color.WHITE) -> Label3D:
 	var label := _text("", pos, parent, size)
@@ -3132,6 +3161,8 @@ func _water_level(p: Vector3) -> float:
 	return -1000.0
 
 func _in_bounds(p: Vector3) -> bool:
+	if p.z > 700.0:
+		return absf(p.x) < 15.4 and absf(p.z - HORROR_AT.z) < 15.4 and p.y > -1.0 and p.y < 4.9
 	if p.z < -300.0:
 		return absf(p.x) < 200.0 and absf(p.z - SKYLANDS_AT.z) < 200.0 and p.y > -90.0 and p.y < 130.0
 	if p.x < -300.0:
@@ -3156,6 +3187,8 @@ func _area() -> Area:
 	var p := camera.global_position
 	if p.z < -300.0:
 		return Area.SKYLANDS
+	if p.z > 700.0:
+		return Area.HORROR
 	if p.x < -300.0:
 		return Area.SCHOOL
 	if p.y > 85.0:
@@ -3170,7 +3203,7 @@ func _area() -> Area:
 
 # the city is always casual
 func _mode_now() -> String:
-	return "CASUAL" if area == Area.CITY or area == Area.SHORE or area == Area.CAVE or area == Area.SCHOOL or area == Area.SKYLANDS else MODES[mode]
+	return "CASUAL" if area == Area.CITY or area == Area.SHORE or area == Area.CAVE or area == Area.SCHOOL or area == Area.SKYLANDS or area == Area.HORROR else MODES[mode]
 
 # ---------- bots and game modes ----------
 
@@ -3797,6 +3830,7 @@ func _build_menu() -> void:
 	_panel_text("Tag", Vector3(0.44, 1.2, -1.09), title, 0.0085, Color(0.82, 0.02, 1.0))
 	_button(title, Vector3(-0.3, 0.7, -1.07), "PLAY", Color(0.45, 0.45, 0.5), "menu_play", null, 0.45)
 	_button(title, Vector3(0.3, 0.7, -1.07), "VESSEL", Color(0.45, 0.45, 0.5), "menu_vessel", null, 0.45)
+	_button(title, Vector3(0, 0.52, -1.07), "HORROR", Color(0.5, 0.1, 0.12), "menu_horror", null, 0.45)
 
 	var naming := _menu_panel("name", room)
 	_panel_text("Name your vessle", Vector3(0, 1.43, -1.09), naming, 0.0036)
@@ -3960,6 +3994,176 @@ func _enter_game() -> void:
 	if not online and not (net and net.socket):
 		_connect()
 
+# ---------- HORROR MODE (very early test): hearts, sanity, and three boxes to try them on ----------
+# Nothing scary yet. A plain room with a HEAL box, a HURT box and a SANITY box.
+# Hearts: 3. Sanity: starts at 100% and falls by 1% every 2 minutes.
+
+func _build_horror() -> void:
+	var room := Node3D.new()
+	room.position = HORROR_AT
+	add_child(room)
+	build_root = room
+	var grey := Color(0.72, 0.74, 0.78)
+	_deck(-16.0, 16.0, -16.0, 16.0, [], Color(0.55, 0.56, 0.6), "brick")
+	_block(Vector3(0, 5.5, 0), Vector3(33, 1, 33), Color(0.8, 0.8, 0.84), 0.0, "brick")
+	_wall_x(-15.8, -15.6, 15.6, [], grey)
+	_wall_x(15.8, -15.6, 15.6, [], grey)
+	_wall_z(-15.8, -15.6, 15.6, [], grey)
+	_wall_z(15.8, -15.6, 15.6, [], grey)
+	for x in [-9.0, 0.0, 9.0]:
+		for z in [-9.0, 0.0, 9.0]:
+			_neon(Vector3(x, 4.95, z), Vector3(2.0, 0.05, 0.5), Color(1.0, 1.0, 1.0))
+	horror_zones.clear()
+	var defs := [
+		["HEAL", Vector3(-8, 0, -6), Color(0.2, 0.9, 0.4), "+1 HEART EVERY SECOND"],
+		["HURT", Vector3(0, 0, -6), Color(1.0, 0.15, 0.15), "-1 HEART EVERY 1.5 SECONDS"],
+		["SANITY", Vector3(8, 0, -6), Color(0.4, 0.5, 1.0), "+5% SANITY EVERY SECOND"]]
+	for d in defs:
+		var c: Color = d[2]
+		var p: Vector3 = d[1]
+		var pad := BoxMesh.new()
+		pad.size = Vector3(3.5, 0.06, 3.5)
+		_mesh(pad, _glow(c), p + Vector3(0, 0.03, 0), room)
+		var glass := BoxMesh.new()
+		glass.size = Vector3(3.5, 2.6, 3.5)
+		var pane := StandardMaterial3D.new()
+		pane.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		pane.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		pane.albedo_color = Color(c.r, c.g, c.b, 0.2)
+		_mesh(glass, pane, p + Vector3(0, 1.3, 0), room)
+		_sign(d[0], p + Vector3(0, 3.3, 0), 0.0, 0.012)
+		_sign(d[3], p + Vector3(0, 2.8, 0), 0.0, 0.004)
+		horror_zones.append({"key": d[0], "centre": HORROR_AT + p})
+	_sign("HORROR MODE", Vector3(0, 4.0, -15.5), 0.0, 0.012)
+	_sign("very early test: step in a box and watch your hearts and sanity", Vector3(0, 3.0, -15.5), 0.0, 0.004)
+	_portal(Vector3(-12, 0, 12), "BACK TO STUMP", "gostump", null, Color(1.0, 0.9, 0.5), 1.4)
+	build_root = self
+
+func _heart(parent: Node3D, pos: Vector3, size: float) -> Node3D:
+	var root := Node3D.new()
+	root.position = pos
+	root.scale = Vector3.ONE * size
+	parent.add_child(root)
+	var paint := _hud_mat(Color(1.0, 0.15, 0.2))
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE
+	var diamond := _mesh(quad, paint, Vector3.ZERO, root)
+	diamond.rotation.z = PI / 4.0
+	for side in [-1.0, 1.0]:
+		var lobe := _ball(0.5, paint, Vector3(side * 0.354, 0.354, 0), root)
+		lobe.scale.z = 0.02
+	root.set_meta("paint", paint)
+	return root
+
+func _build_horror_hud() -> void:
+	horror_hud = Node3D.new()
+	horror_hud.position = Vector3(-0.34, 0, -0.9)
+	horror_hud.visible = false
+	camera.add_child(horror_hud)
+	horror_hearts.clear()
+	for i in 3:
+		horror_hearts.append(_heart(horror_hud, Vector3(-0.14 + i * 0.14, -0.29, 0), 0.07))
+	horror_text = _cam_text("SANITY 100%", Vector3(0, -0.365, 0), horror_hud, 0.0011)
+	horror_text.no_depth_test = true
+	horror_text.render_priority = 12
+	_hud_bar(Vector3(0, -0.405, 0), Vector2(0.4, 0.03), Color(0.0, 0.0, 0.0, 0.6), horror_hud)
+	horror_fill = _hud_bar(Vector3(0, -0.405, 0.001), Vector2(1.0, 0.022), Color(0.4, 0.65, 1.0), horror_hud)
+	_layers(horror_hud, 4)
+	horror_flash_quad = _hud_bar(Vector3(0, 0, -0.4), Vector2(3.0, 3.0), Color(1.0, 0.0, 0.0, 0.0), camera)
+	horror_flash_quad.visible = false
+	_layers(horror_flash_quad, 4)
+	horror_note = _cam_text("", Vector3(0, 0.05, -0.9), camera, 0.003)
+	horror_note.no_depth_test = true
+	horror_note.render_priority = 12
+	horror_note.modulate = Color(1.0, 0.25, 0.25)
+	_layers(horror_note, 4)
+
+func _horror_start() -> void:
+	hearts = 3
+	sanity = 100
+	sanity_clock = 0.0
+	sanity_acc = 0.0
+	horror_hurt = 0.0
+	horror_heal = 0.0
+	horror_dead = 0.0
+	horror_flash = 0.0
+	horror_note.text = ""
+	_horror_show()
+
+func _horror_zone() -> String:
+	var head := camera.global_position
+	var feet := player.global_position.y
+	for zone in horror_zones:
+		var c: Vector3 = zone.centre
+		if absf(head.x - c.x) < 1.75 and absf(head.z - c.z) < 1.75 and feet < c.y + 2.6 and feet > c.y - 0.5:
+			return zone.key
+	return ""
+
+func _horror_show() -> void:
+	for i in 3:
+		var paint: StandardMaterial3D = horror_hearts[i].get_meta("paint")
+		paint.albedo_color = Color(1.0, 0.15, 0.2) if i < hearts else Color(0.25, 0.25, 0.3, 0.6)
+	var words := "SANITY %d%%" % sanity
+	if horror_text.text != words:
+		horror_text.text = words
+	var share := sanity / 100.0
+	horror_fill.scale.x = maxf(share, 0.001) * 0.4
+	horror_fill.position.x = -0.2 + share * 0.2
+	(horror_fill.material_override as StandardMaterial3D).albedo_color = Color(0.4, 0.65, 1.0).lerp(Color(0.9, 0.15, 0.2), 1.0 - share)
+
+func _horror_frame(delta: float) -> void:
+	var here := area == Area.HORROR
+	horror_hud.visible = here
+	if not here:
+		horror_flash_quad.visible = false
+		horror_note.text = ""
+		return
+	horror_flash = maxf(horror_flash - delta * 1.8, 0.0)
+	horror_flash_quad.visible = horror_flash > 0.0
+	if horror_flash > 0.0:
+		(horror_flash_quad.material_override as StandardMaterial3D).albedo_color = Color(1.0, 0.0, 0.0, horror_flash * 0.35)
+	if horror_dead > 0.0:
+		horror_dead -= delta
+		if horror_dead <= 0.0:
+			hearts = 3
+			horror_note.text = ""
+			_teleport(HORROR_AT + HORROR_SPAWN)
+		_horror_show()
+		return
+	# sanity slips away: 1% every 2 minutes
+	sanity_clock += delta
+	while sanity_clock >= 120.0:
+		sanity_clock -= 120.0
+		sanity = maxi(sanity - 1, 0)
+	horror_hurt -= delta
+	horror_heal -= delta
+	match _horror_zone():
+		"HURT":
+			if horror_hurt <= 0.0:
+				horror_hurt = 1.5
+				hearts -= 1
+				horror_flash = 1.0
+				_play("tag", camera.global_position)
+				_buzz(0, 0.8, 0.15)
+				_buzz(1, 0.8, 0.15)
+				if hearts <= 0:
+					horror_dead = 3.0
+					horror_note.text = "YOU DIED"
+		"HEAL":
+			if hearts < 3 and horror_heal <= 0.0:
+				horror_heal = 1.0
+				hearts += 1
+				_play("click", camera.global_position)
+				_buzz(0, 0.4, 0.08)
+				_buzz(1, 0.4, 0.08)
+		"SANITY":
+			sanity_acc += delta * 5.0
+			var whole := int(sanity_acc)
+			if whole > 0:
+				sanity_acc -= whole
+				sanity = mini(sanity + whole, 100)
+	_horror_show()
+
 # ---------- music ----------
 
 func _wanted_track() -> String:
@@ -3973,7 +4177,7 @@ func _wanted_track() -> String:
 		return "city"
 	if area == Area.SHORE:
 		return "forest"
-	if area == Area.CAVE or area == Area.SCHOOL or area == Area.SKYLANDS:
+	if area == Area.CAVE or area == Area.SCHOOL or area == Area.SKYLANDS or area == Area.HORROR:
 		return ""
 	if in_round and _mode_now() != "CASUAL":
 		return "tag"
@@ -6912,6 +7116,7 @@ func _check_mods() -> void:
 	_voice(get_physics_process_delta_time())
 	if mod_menu.visible:
 		_mod_frame(get_physics_process_delta_time())
+	_horror_frame(get_physics_process_delta_time())
 	if set_menu.visible and hands[0].visible:
 		var over := hands[0].global_position + Vector3(0, 0.42, 0)
 		var facing := camera.global_position - over
