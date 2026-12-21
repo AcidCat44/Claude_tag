@@ -919,6 +919,7 @@ func run() -> void:
 	game.mimic.global_position = game.player.global_position + Vector3(4, 0, 0)
 	await ticks(72)
 	expect(game.hearts == 0 and game.horror_dead > 0.0 and game.horror_note.text.contains("Russian"), "when it catches you it kills you with the right message")
+	game.mic_level = 0.0
 	await ticks(250)
 	expect(game.hearts == 3 and game.mimic_state == 0 and game.mimic_cat.visible and not game.mimic_true.visible, "it goes back to looking like a player when you wake up")
 	game.mic_level = 0.0
