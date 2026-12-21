@@ -410,6 +410,7 @@ var horror_built := false
 var mic_talk := 0.0
 var mic_level := 0.0
 var mic_state := ""
+var mimic_gaze := 0.0
 var mimic_chase_clock := 0.0
 var mimic_goal := Vector3.ZERO
 var mimic_wait := 0.0
@@ -4485,6 +4486,7 @@ func _mimic_reset() -> void:
 	mimic_head.rotation = Vector3.ZERO
 	mimic_unseen = 99.0
 	mic_talk = 0.0
+	mimic_gaze = 0.0
 	var random := RandomNumberGenerator.new()
 	random.randomize()
 	mimic.position = HORROR_AT + Vector3(random.randf_range(-90, 90), 0, random.randf_range(-90, 20))
@@ -4628,8 +4630,15 @@ func _mimic_frame(delta: float) -> void:
 			_buzz(0, 0.6, 0.2)
 			_buzz(1, 0.6, 0.2)
 		mimic_unseen = 0.0
+		# stare at it for 10 seconds and it stops pretending
+		mimic_gaze += delta
+		if mimic_gaze >= 10.0:
+			mimic_gaze = 0.0
+			_mimic_reveal()
+			return
 	else:
 		mimic_unseen += delta
+		mimic_gaze = 0.0
 
 func _heart(parent: Node3D, pos: Vector3, size: float) -> Node3D:
 	var root := Node3D.new()

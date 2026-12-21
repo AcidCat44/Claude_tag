@@ -923,6 +923,18 @@ func run() -> void:
 	await ticks(250)
 	expect(game.hearts == 3 and game.mimic_state == 0 and game.mimic_cat.visible and not game.mimic_true.visible, "it goes back to looking like a player when you wake up")
 	game.mic_level = 0.0
+	# looking at it for 10 seconds
+	game._teleport(game.HORROR_AT + game.HORROR_SPAWN)
+	await ticks(5)
+	ahead = -game.camera.global_basis.z
+	ahead.y = 0.0
+	ahead = ahead.normalized()
+	eye = game.camera.global_position
+	game.mimic.global_position = Vector3(eye.x, game.HORROR_AT.y, eye.z) + ahead * 6.0
+	game.mimic_gaze = 9.9
+	await ticks(20)
+	expect(game.mimic_state == 1 and game.mimic_true.visible, "staring at it for 10 seconds turns it into the monster")
+	game._mimic_reset()
 	game._teleport(game.STUMP_AT + Vector3(0, game.HIGH + 0.75, 0))
 	await ticks(10)
 	expect(not game.horror_hud.visible, "the horror HUD goes away outside horror mode")
