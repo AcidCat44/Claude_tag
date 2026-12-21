@@ -174,13 +174,19 @@ func run() -> void:
 	for i in 30:
 		await physics_frame
 	game._sky()
-	camera.position = game.HORROR_AT + Vector3(0, 1.6, 6)
-	camera.look_at(game.HORROR_AT + Vector3(0, 2.0, -29))
+	camera.position = game.HORROR_AT + Vector3(0, 1.6, 14)
+	camera.look_at(game.HORROR_AT + Vector3(0, 3.0, -60))
 	camera.make_current()
 	for i in 10:
 		await process_frame
 	root.get_texture().get_image().save_png("res://shots/horror_forest.png")
+	camera.position = game.HORROR_AT + Vector3(0, 1.6, -488)
+	camera.look_at(game.HORROR_AT + Vector3(0, 2.4, -499))
+	for i in 10:
+		await process_frame
+	root.get_texture().get_image().save_png("res://shots/horror_sign.png")
 	game.mimic.global_position = game.HORROR_AT + Vector3(0, 0, -2)
+	game.mimic.rotation.y = PI
 	game.mimic_cat.visible = false
 	game.mimic_true.visible = true
 	game.mimic.rotation.y = PI

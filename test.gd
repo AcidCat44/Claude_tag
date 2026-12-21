@@ -142,7 +142,6 @@ func run() -> void:
 			b.node.visible = true
 		game.cam_node.visible = game.cam_node.is_ancestor_of(b.node)
 		game.set_menu.visible = game.set_menu.is_ancestor_of(b.node)
-		game.say_menu.visible = game.say_menu.is_ancestor_of(b.node)
 		if b.value is String and b.value == "ADMIN":
 			b.node.visible = true       # only shown to developers, who we are not pretending to be
 		game.hands[1].global_position = b.node.global_position
@@ -160,8 +159,6 @@ func run() -> void:
 	game.cam_node.visible = false
 	game.cam_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	game.set_menu.visible = false
-	game.say_menu.visible = false
-	game.say_text = ""
 	game.turn_mode = 0
 	game.use_hands = true
 	game.voice_on = true
@@ -844,6 +841,10 @@ func run() -> void:
 	game._press("menu_horror", null)
 	await ticks(10)
 	expect(game.area == game.Area.HORROR and game.hearts == 3 and game.sanity == 100 and game.horror_hud.visible, "the main menu starts horror mode with 3 hearts and full sanity")
+	game.horror_zones = [
+		{"key": "HEAL", "centre": game.HORROR_AT + Vector3(-8, 0, -6)},
+		{"key": "HURT", "centre": game.HORROR_AT + Vector3(0, 0, -6)},
+		{"key": "SANITY", "centre": game.HORROR_AT + Vector3(8, 0, -6)}]
 	game._horror_frame(121.0)
 	expect(game.sanity == 99, "sanity falls 1%% every 2 minutes (%d)" % game.sanity)
 	game._horror_frame(100.0)
@@ -893,6 +894,7 @@ func run() -> void:
 	await ticks(250)
 	game.gore_on = true
 	# the mimic
+	game.horror_zones = []
 	game.mimic_enabled = true
 	game.sanity = 100
 	game._teleport(game.HORROR_AT + game.HORROR_SPAWN)
@@ -907,18 +909,19 @@ func run() -> void:
 	await ticks(20)
 	expect(game.sanity == 40, "but only once per sighting")
 	expect(game.mimic_cat.visible and not game.mimic_true.visible, "it looks like a normal player")
-	game._toggle_say()
-	expect(game.say_menu.visible, "X opens the typing keyboard in horror mode")
-	for letter in ["s", "u", "k", "a"]:
-		game._press("saykey", letter)
-	expect(game.say_text == "suka", "the keyboard types")
-	game._press("saysend", null)
-	expect(game.mimic_state == 1 and game.mimic_true.visible and not game.mimic_cat.visible, "saying suka reveals its true form")
-	expect(game.mimic.global_position.distance_to(game.camera.global_position) < 2.2, "and it is right in your face")
-	await ticks(90)
-	expect(game.hearts == 0 and game.horror_dead > 0.0 and game.horror_note.text.contains("Russian"), "then it kills you with the right message")
+	game.mic_talk = 0.6
+	game.mic_level = 0.5
+	await ticks(60)
+	expect(game.mimic_state == 1 and game.mimic_true.visible and not game.mimic_cat.visible, "speaking into the mic reveals its true form")
+	var far: float = game.mimic.global_position.distance_to(game.player.global_position)
+	await ticks(36)
+	expect(game.mimic.global_position.distance_to(game.player.global_position) < far - 3.0, "and it chases you")
+	game.mimic.global_position = game.player.global_position + Vector3(4, 0, 0)
+	await ticks(72)
+	expect(game.hearts == 0 and game.horror_dead > 0.0 and game.horror_note.text.contains("Russian"), "when it catches you it kills you with the right message")
 	await ticks(250)
 	expect(game.hearts == 3 and game.mimic_state == 0 and game.mimic_cat.visible and not game.mimic_true.visible, "it goes back to looking like a player when you wake up")
+	game.mic_level = 0.0
 	game._teleport(game.STUMP_AT + Vector3(0, game.HIGH + 0.75, 0))
 	await ticks(10)
 	expect(not game.horror_hud.visible, "the horror HUD goes away outside horror mode")

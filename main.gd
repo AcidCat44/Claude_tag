@@ -78,7 +78,7 @@ const CAVE_AT := Vector3(500, 0, 0)
 const SCHOOL_AT := Vector3(-600, 0, 0)
 const SCHOOL_SPAWN := Vector3(-33.0, 0.75, 0.0)
 const SKYLANDS_AT := Vector3(0, 0, -600)
-const HORROR_AT := Vector3(0, 0, 800)
+const HORROR_AT := Vector3(0, 0, 2000)
 const HORROR_SPAWN := Vector3(0, 0.75, 10)
 const SKYLANDS_SPAWN := Vector3(0, 0.75, 3.0)
 const MINE_Y := -60.0
@@ -406,14 +406,14 @@ var mimic_cat: Node3D
 var mimic_true: Node3D
 var mimic_head: Node3D
 var mimic_state := 0
-var mimic_scare := 0.0
+var horror_built := false
+var mic_talk := 0.0
+var mic_level := 0.0
+var mimic_chase_clock := 0.0
 var mimic_goal := Vector3.ZERO
 var mimic_wait := 0.0
 var mimic_unseen := 99.0
 var mimic_enabled := true
-var say_menu: Node3D
-var say_label: Label3D
-var say_text := ""
 var gore_splats := 0
 var gore_wave: MeshInstance3D
 var gore_wave_t := 0.0
@@ -492,7 +492,6 @@ func _ready() -> void:
 	_build_menu()
 	_build_mod_menu()
 	_build_set_menu()
-	_build_say_menu()
 	net = Net.new()
 	add_child(net)
 	net.received.connect(_on_message)
@@ -676,9 +675,6 @@ func _apply_settings() -> void:
 	file.save("user://settings.cfg")
 
 func _press(action: String, value: Variant) -> void:
-	if action.begins_with("say"):
-		_say_press(action, value)
-		return
 	match action:
 		"camtoggle": _toggle_camera()
 		"cambring":
@@ -788,6 +784,7 @@ func _press(action: String, value: Variant) -> void:
 			_ensure_name()
 			_show_menu("title")
 			_hide_lasers()
+			_horror_build_once()
 			_teleport(HORROR_AT + HORROR_SPAWN)
 			_horror_start()
 		"vletter":
@@ -1401,7 +1398,7 @@ func _sky() -> void:
 		ambient = Color(1.0, 1.0, 1.0)
 	if area == Area.HORROR:
 		colour = Color(0.5, 0.76, 1.0)
-		density = 0.0012
+		density = 0.005
 		ambient = Color(1.0, 1.0, 1.0)
 	if area == Area.SKYLANDS:
 		colour = Color(0.45, 0.7, 1.0)
@@ -2554,7 +2551,6 @@ func _build_stump() -> void:
 	lab_fs = Win11.make_fs()
 	_build_school()
 	_build_skylands()
-	_build_horror()
 	_build_wings()
 	_build_camera()
 
@@ -2840,7 +2836,7 @@ func _check_buttons() -> void:
 			for k in buttons.size():
 				var b: Dictionary = buttons[k]
 				var node: Node3D = b.node
-				if not node.is_visible_in_tree() or (i == 0 and (mod_menu.is_ancestor_of(node) or set_menu.is_ancestor_of(node) or say_menu.is_ancestor_of(node))) or (i == cam_held and cam_node.is_ancestor_of(node)):
+				if not node.is_visible_in_tree() or (i == 0 and (mod_menu.is_ancestor_of(node) or set_menu.is_ancestor_of(node))) or (i == cam_held and cam_node.is_ancestor_of(node)):
 					continue          # the mod menu rides on the left hand
 				var local: Vector3 = node.to_local(hands[i].global_position)
 				var half: Vector3 = b.half
@@ -4300,8 +4296,8 @@ func _gore_frame(delta: float) -> void:
 		node.rotation += (piece.spin as Vector3) * delta
 		# the room has walls, and they get splattered
 		for axis in [0, 2]:
-			var lo: float = (HORROR_AT.x if axis == 0 else HORROR_AT.z) - 29.3
-			var hi: float = lo + 58.6
+			var lo: float = (HORROR_AT.x if axis == 0 else HORROR_AT.z) - 499.3
+			var hi: float = lo + 998.6
 			if node.position[axis] < lo or node.position[axis] > hi:
 				var past_low: bool = node.position[axis] < lo
 				node.position[axis] = clampf(node.position[axis], lo, hi)
@@ -4334,60 +4330,101 @@ func _gore_frame(delta: float) -> void:
 # A plain daytime forest with a HEAL pad, a HURT pad and a SANITY pad, and the mimic.
 # Hearts: 3. Sanity: starts at 100% and falls by 1% every 2 minutes.
 
-const HORROR_HALF := 29.4
+const HORROR_HALF := 499.4
+
+# The forest is built the first time you enter it: it is big.
+func _horror_build_once() -> void:
+	if horror_built:
+		return
+	horror_built = true
+	_build_horror()
 
 func _build_horror() -> void:
 	var room := Node3D.new()
 	room.position = HORROR_AT
 	add_child(room)
 	build_root = room
-	_deck(-30.0, 30.0, -30.0, 30.0, [], Color(0.3, 0.55, 0.22), "grass")
+	_deck(-500.0, 500.0, -500.0, 500.0, [], Color(0.3, 0.55, 0.22), "grass")
 	for side in [-1.0, 1.0]:
-		_barrier(Vector3(side * 30.6, 20, 0), Vector3(1, 40, 62))
-		_barrier(Vector3(0, 20, side * 30.6), Vector3(62, 40, 1))
-	# the white sign at the edge of the forest
-	_panel(room, Vector3(0, 2.4, -29.0), Vector3(7.0, 3.4, 0.12), Color(1.0, 1.0, 1.0))
-	_panel(room, Vector3(-3.0, 0.7, -29.0), Vector3(0.14, 1.4, 0.14), Color(0.35, 0.27, 0.2))
-	_panel(room, Vector3(3.0, 0.7, -29.0), Vector3(0.14, 1.4, 0.14), Color(0.35, 0.27, 0.2))
-	var writing := _cam_text("ТЫ НЕ ДОЛЖЕН БЫТЬ ЗДЕСЬ\nОН СЛЫШИТ КАЖДОЕ СЛОВО\nНЕ ОСКОРБЛЯЙ ЕГО", Vector3(0, 2.4, -28.92), room, 0.013)
+		_barrier(Vector3(side * 500.6, 20, 0), Vector3(1, 40, 1002))
+		_barrier(Vector3(0, 20, side * 500.6), Vector3(1002, 40, 1))
+	# the white sign at the far edge of the forest
+	_panel(room, Vector3(0, 2.4, -499.0), Vector3(7.0, 3.4, 0.12), Color(1.0, 1.0, 1.0))
+	_panel(room, Vector3(-3.0, 0.7, -499.0), Vector3(0.14, 1.4, 0.14), Color(0.35, 0.27, 0.2))
+	_panel(room, Vector3(3.0, 0.7, -499.0), Vector3(0.14, 1.4, 0.14), Color(0.35, 0.27, 0.2))
+	var writing := _cam_text("ТЫ НЕ ДОЛЖЕН БЫТЬ ЗДЕСЬ\nОН СЛЫШИТ КАЖДОЕ СЛОВО\nНЕ ОСКОРБЛЯЙ ЕГО", Vector3(0, 2.4, -498.92), room, 0.013)
 	writing.modulate = Color(0.05, 0.05, 0.05)
 	writing.outline_modulate = Color(0.05, 0.05, 0.05)
-	# trees, with room kept round the places we stand
-	var random := RandomNumberGenerator.new()
-	random.seed = 777
-	var keep: Array[Vector2] = [Vector2(0, 9), Vector2(0, 3), Vector2(-8, -6), Vector2(0, -6), Vector2(8, -6), Vector2(-12, 12)]
-	var placed: Array[Vector2] = []
-	var tries := 0
-	while placed.size() < 95 and tries < 6000:
-		tries += 1
-		var spot := Vector2(random.randf_range(-27.5, 27.5), random.randf_range(-27.5, 27.5))
-		if keep.any(func(k): return k.distance_to(spot) < 5.5) or (absf(spot.x) < 6.0 and spot.y < -21.0) or placed.any(func(p): return p.distance_to(spot) < 4.2):
-			continue
-		placed.append(spot)
-		var base := Vector3(spot.x, 0, spot.y)
-		var radius := random.randf_range(0.3, 0.6)
-		var height := random.randf_range(5.0, 8.0)
-		_trunk(base, radius, height, Color(0.38, 0.27, 0.17))
-		for k in 3:
-			var offset := Vector3(random.randf_range(-0.8, 0.8), height - 0.4 + k * 0.7, random.randf_range(-0.8, 0.8))
-			_ball(random.randf_range(1.4, 2.2), _material(Color(0.2, 0.5 + k * 0.05, 0.16), "leaves", 0.7), base + offset, room)
-	# the three test pads
+	_horror_trees(room)
 	horror_zones.clear()
-	var defs := [
-		["HEAL", Vector3(-8, 0, -6), Color(0.2, 0.9, 0.4), "+1 HEART EVERY SECOND"],
-		["HURT", Vector3(0, 0, -6), Color(1.0, 0.15, 0.15), "-1 HEART EVERY 1.5 SECONDS"],
-		["SANITY", Vector3(8, 0, -6), Color(0.4, 0.5, 1.0), "+5% SANITY EVERY SECOND"]]
-	for d in defs:
-		var c: Color = d[2]
-		var p: Vector3 = d[1]
-		var pad := BoxMesh.new()
-		pad.size = Vector3(3.5, 0.06, 3.5)
-		_mesh(pad, _glow(c), p + Vector3(0, 0.03, 0), room)
-		_sign(d[0], p + Vector3(0, 1.6, 0), 0.0, 0.008)
-		horror_zones.append({"key": d[0], "centre": HORROR_AT + p})
-	_portal(Vector3(-12, 0, 12), "BACK TO STUMP", "gostump", null, Color(1.0, 0.9, 0.5), 1.4)
 	build_root = self
 	_build_mimic()
+
+# thousands of trees: drawn in chunks of 100 m with MultiMesh, and one solid body per chunk
+func _horror_trees(room: Node3D) -> void:
+	var random := RandomNumberGenerator.new()
+	random.seed = 777
+	var cells := {}
+	for i in 4000:
+		var spot := Vector2(random.randf_range(-492.0, 492.0), random.randf_range(-492.0, 492.0))
+		var radius := random.randf_range(0.3, 0.6)
+		var height := random.randf_range(5.0, 8.0)
+		if spot.distance_to(Vector2(0, 10)) < 18.0 or (absf(spot.x) < 9.0 and spot.y < -478.0):
+			continue
+		var key := Vector2i(floori((spot.x + 500.0) / 100.0), floori((spot.y + 500.0) / 100.0))
+		if not cells.has(key):
+			cells[key] = []
+		cells[key].append([spot, radius, height])
+	var trunk_mesh := CylinderMesh.new()
+	trunk_mesh.top_radius = 0.4
+	trunk_mesh.bottom_radius = 0.5
+	trunk_mesh.height = 1.0
+	trunk_mesh.radial_segments = 8
+	trunk_mesh.rings = 1
+	var leaf_mesh := SphereMesh.new()
+	leaf_mesh.radius = 1.0
+	leaf_mesh.height = 2.0
+	leaf_mesh.radial_segments = 8
+	leaf_mesh.rings = 4
+	var bark := _material(Color(0.38, 0.27, 0.17), "bark", 0.5)
+	var leaves := _material(Color(0.2, 0.55, 0.16), "leaves", 0.7)
+	for key in cells.keys():
+		var trees: Array = cells[key]
+		var trunks_multi := MultiMesh.new()
+		trunks_multi.transform_format = MultiMesh.TRANSFORM_3D
+		trunks_multi.mesh = trunk_mesh
+		trunks_multi.instance_count = trees.size()
+		var leaves_multi := MultiMesh.new()
+		leaves_multi.transform_format = MultiMesh.TRANSFORM_3D
+		leaves_multi.mesh = leaf_mesh
+		leaves_multi.instance_count = trees.size() * 2
+		var body := StaticBody3D.new()
+		body.set_meta("surface", "wood")
+		room.add_child(body)
+		for n in trees.size():
+			var tree: Array = trees[n]
+			var at: Vector2 = tree[0]
+			var r: float = tree[1]
+			var h: float = tree[2]
+			trunks_multi.set_instance_transform(n, Transform3D(Basis.from_scale(Vector3(r * 2.0, h, r * 2.0)), Vector3(at.x, h / 2.0, at.y)))
+			for k in 2:
+				var s := random.randf_range(1.5, 2.2)
+				var lift := h - 0.3 + k * 0.9
+				leaves_multi.set_instance_transform(n * 2 + k, Transform3D(Basis.from_scale(Vector3(s, s * 0.9, s)), Vector3(at.x + random.randf_range(-0.6, 0.6), lift, at.y + random.randf_range(-0.6, 0.6))))
+			var shape := CylinderShape3D.new()
+			shape.radius = r
+			shape.height = h
+			var collision := CollisionShape3D.new()
+			collision.shape = shape
+			collision.position = Vector3(at.x, h / 2.0, at.y)
+			body.add_child(collision)
+		for pair in [[trunks_multi, bark], [leaves_multi, leaves]]:
+			var node := MultiMeshInstance3D.new()
+			node.multimesh = pair[0]
+			node.material_override = pair[1]
+			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			node.visibility_range_end = 300.0
+			room.add_child(node)
 
 # ---------- the mimic: looks like a player until you insult it ----------
 
@@ -4447,67 +4484,113 @@ func _mimic_reset() -> void:
 	if mimic == null:
 		return
 	mimic_state = 0
-	mimic_scare = 0.0
 	mimic_cat.visible = true
 	mimic_true.visible = false
 	mimic_true.rotation = Vector3.ZERO
+	mimic_head.rotation = Vector3.ZERO
 	mimic_unseen = 99.0
+	mic_talk = 0.0
 	var random := RandomNumberGenerator.new()
 	random.randomize()
-	var spot := Vector2(random.randf_range(-24, 24), random.randf_range(-24, 4))
-	mimic.position = HORROR_AT + Vector3(spot.x, 0, spot.y)
+	mimic.position = HORROR_AT + Vector3(random.randf_range(-90, 90), 0, random.randf_range(-90, 20))
 	mimic_goal = mimic.position
 	mimic_wait = random.randf_range(1.0, 3.0)
 
+# the words: anything that sounds like it wakes it up
 func _horror_say(words: String) -> void:
 	var low := words.to_lower()
 	if area != Area.HORROR or mimic == null or mimic_state != 0 or horror_dead > 0.0:
 		return
-	for word in ["suka", "sooka", "sookah", "sukah", "sukka", "сука"]:
+	for word in ["suka", "sooka", "sookah", "sukah", "сука"]:
 		if low.contains(word):
 			_mimic_reveal()
 			return
 
+# the game cannot tell words apart, so speaking into the microphone is what wakes it
+func _horror_mic(delta: float) -> void:
+	if mimic_state != 0 or horror_dead > 0.0:
+		return
+	var level := 0.0
+	if mic_capture == null:
+		_setup_mic()
+	if (online and voice_on) or mic_capture == null:
+		level = mic_level
+	else:
+		if OS.get_name() == "Android":
+			var granted: bool = "android.permission.RECORD_AUDIO" in OS.get_granted_permissions()
+			if granted and not mic_granted:
+				mic_player.stop()
+				mic_player.play()
+			mic_granted = granted
+		var count := mic_capture.get_frames_available()
+		if count > 0:
+			for frame in mic_capture.get_buffer(count):
+				level = maxf(level, absf((frame.x + frame.y) * 1.5))
+	if level > 0.12:
+		mic_talk += delta
+	else:
+		mic_talk = maxf(mic_talk - delta * 2.0, 0.0)
+	if mic_talk >= 0.5:
+		mic_talk = 0.0
+		_mimic_reveal()
+
 func _mimic_reveal() -> void:
 	mimic_state = 1
-	mimic_scare = 0.9
 	var eye := camera.global_position
 	var ahead := -camera.global_basis.z
 	ahead.y = 0.0
 	ahead = ahead.normalized() if ahead.length() > 0.01 else Vector3.FORWARD
-	mimic.global_position = Vector3(eye.x, HORROR_AT.y, eye.z) + ahead * 1.3
-	horror_lock = player.global_position
+	# it appears in front of you, out in the trees, and runs
+	var turn := randf_range(-0.9, 0.9)
+	var bearing := ahead.rotated(Vector3.UP, turn)
+	mimic.global_position = Vector3(eye.x, HORROR_AT.y, eye.z) + bearing * 25.0
 	mimic_cat.visible = false
 	mimic_true.visible = true
 	mimic_true.rotation.x = 0.3
+	mimic_chase_clock = 0.0
 	horror_flash = 1.0
 	_play("scream", mimic.global_position)
 	_play("scream", eye)
 	_buzz(0, 1.0, 0.3)
 	_buzz(1, 1.0, 0.3)
 
-func _mimic_scare_frame(delta: float) -> void:
-	mimic_scare -= delta
-	player.global_position = horror_lock
-	player.velocity = Vector3.ZERO
-	planted = [null, null]
+func _mimic_chase(delta: float) -> void:
 	var eye := camera.global_position
-	var flat := eye - mimic.global_position
-	mimic.rotation.y = atan2(flat.x, flat.z)
-	var t := Time.get_ticks_msec() / 1000.0
-	mimic_true.rotation.z = sin(t * 45.0) * 0.07
-	mimic_head.rotation = Vector3(sin(t * 31.0) * 0.12, sin(t * 53.0) * 0.18, sin(t * 37.0) * 0.2)
-	horror_flash = maxf(horror_flash, 0.5)
-	if mimic_scare <= 0.0:
+	var flat := Vector3(eye.x - mimic.global_position.x, 0, eye.z - mimic.global_position.z)
+	var gap := flat.length()
+	mimic_chase_clock += delta
+	if gap < 0.9:
 		hearts = 0
 		horror_dead = 3.0
+		horror_lock = player.global_position
 		horror_note.text = "YOU DIED\nDon't call it a bitch\nin Russian"
 		horror_flash = 1.5
+		_play("scream", eye)
 		_buzz(0, 1.0, 0.5)
 		_buzz(1, 1.0, 0.5)
+		return
+	mimic.rotation.y = atan2(flat.x, flat.z)
+	mimic.global_position += flat.normalized() * 8.5 * delta
+	var t := Time.get_ticks_msec() / 1000.0
+	mimic_true.rotation.z = sin(t * 14.0) * 0.1
+	mimic_true.position.y = absf(sin(t * 10.0)) * 0.12
+	mimic_head.rotation = Vector3(sin(t * 31.0) * 0.12, sin(t * 53.0) * 0.18, sin(t * 37.0) * 0.2)
+	# a thudding in the controllers that gets stronger as it closes in
+	if fmod(mimic_chase_clock, 0.35) < delta:
+		var close := clampf(1.0 - gap / 25.0, 0.1, 1.0)
+		_buzz(0, close, 0.08)
+		_buzz(1, close, 0.08)
+	if fmod(mimic_chase_clock, 2.5) < delta and mimic_chase_clock > 1.0:
+		_play("scream", mimic.global_position)
 
 func _mimic_frame(delta: float) -> void:
-	if mimic == null or mimic_state != 0 or not mimic_enabled:
+	if mimic == null or not mimic_enabled:
+		return
+	if mimic_state == 1:
+		_mimic_chase(delta)
+		return
+	_horror_mic(delta)
+	if mimic_state != 0:
 		return
 	var me := mimic.global_position
 	var eye := camera.global_position
@@ -4524,7 +4607,7 @@ func _mimic_frame(delta: float) -> void:
 			mimic_cat.position.y = 0.0
 			if mimic_wait <= 0.0:
 				mimic_wait = randf_range(2.0, 5.0)
-				mimic_goal = HORROR_AT + Vector3(randf_range(-24, 24), 0, randf_range(-24, 6))
+				mimic_goal = HORROR_AT + Vector3(randf_range(-150, 150), 0, randf_range(-150, 150))
 		else:
 			mimic.rotation.y = lerp_angle(mimic.rotation.y, atan2(to_goal.x, to_goal.z), minf(delta * 4.0, 1.0))
 			mimic.global_position += to_goal.normalized() * 1.6 * delta
@@ -4532,7 +4615,7 @@ func _mimic_frame(delta: float) -> void:
 	# seeing it costs 60% of your sanity
 	var seen := false
 	var to_it := me + Vector3(0, 0.6, 0) - eye
-	if to_it.length() < 35.0 and (-camera.global_basis.z).dot(to_it.normalized()) > 0.85:
+	if to_it.length() < 60.0 and (-camera.global_basis.z).dot(to_it.normalized()) > 0.85:
 		var query := PhysicsRayQueryParameters3D.create(eye, me + Vector3(0, 0.6, 0), 1)
 		seen = get_world_3d().direct_space_state.intersect_ray(query).is_empty()
 	if seen:
@@ -4545,57 +4628,6 @@ func _mimic_frame(delta: float) -> void:
 		mimic_unseen = 0.0
 	else:
 		mimic_unseen += delta
-
-# ---------- typing: the game cannot hear you, so the words are typed ----------
-
-func _build_say_menu() -> void:
-	say_menu = Node3D.new()
-	say_menu.visible = false
-	say_menu.scale = Vector3.ONE * 0.5
-	add_child(say_menu)
-	_panel(say_menu, Vector3(0, -0.02, -0.06), Vector3(1.3, 0.85, 0.02), Color(0.08, 0.12, 0.16))
-	say_label = _cam_text("_", Vector3(0, 0.27, -0.02), say_menu, 0.0026)
-	var plain := Color(0.2, 0.28, 0.4)
-	var rows := ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"]
-	for r in 3:
-		var row: String = rows[r]
-		for k in row.length():
-			var x := (k - (row.length() - 1) / 2.0) * 0.12
-			_dev_key(say_menu, Vector3(x, 0.12 - r * 0.15, 0), row[k], plain, "saykey", row[k].to_lower(), 0.1)
-	_dev_key(say_menu, Vector3(-0.45, -0.33, 0), "DEL", plain, "saydel", null, 0.28)
-	_dev_key(say_menu, Vector3(-0.15, -0.33, 0), "SPACE", plain, "saykey", " ", 0.28)
-	_dev_key(say_menu, Vector3(0.15, -0.33, 0), "SAY", Color(0.2, 0.5, 0.3), "saysend", null, 0.28)
-	_dev_key(say_menu, Vector3(0.45, -0.33, 0), "CLOSE", Color(0.5, 0.15, 0.15), "sayclose", null, 0.28)
-
-func _toggle_say() -> void:
-	if area != Area.HORROR:
-		say_menu.visible = false
-		return
-	say_menu.visible = not say_menu.visible
-	if say_menu.visible:
-		set_menu.visible = false
-		mod_menu.visible = false
-		var ahead := -camera.global_basis.z
-		ahead.y = 0
-		ahead = ahead.normalized() if ahead.length() > 0.01 else Vector3.FORWARD
-		say_menu.global_position = camera.global_position + ahead * 0.6 + Vector3.DOWN * 0.1
-		say_menu.rotation.y = atan2(-ahead.x, -ahead.z)
-		say_label.text = say_text + "_"
-
-func _say_press(action: String, value: Variant) -> void:
-	match action:
-		"saykey":
-			if say_text.length() < 24:
-				say_text += str(value)
-		"saydel": say_text = say_text.left(-1)
-		"saysend":
-			var words := say_text
-			say_text = ""
-			say_label.text = "SAID: " + words
-			_horror_say(words)
-			return
-		"sayclose": say_menu.visible = false
-	say_label.text = say_text + "_"
 
 func _heart(parent: Node3D, pos: Vector3, size: float) -> Node3D:
 	var root := Node3D.new()
@@ -4654,7 +4686,6 @@ func _horror_start() -> void:
 	horror_dead = 0.0
 	horror_flash = 0.0
 	horror_note.text = ""
-	say_text = ""
 	_mimic_reset()
 	_horror_show()
 
@@ -4713,10 +4744,6 @@ func _horror_frame(delta: float) -> void:
 			player.global_position = horror_lock
 			player.velocity = Vector3.ZERO
 			planted = [null, null]
-		_horror_show()
-		return
-	if mimic_scare > 0.0:
-		_mimic_scare_frame(delta)
 		_horror_show()
 		return
 	_mimic_frame(delta)
@@ -7655,6 +7682,7 @@ func _voice(delta: float) -> void:
 		mic_granted = granted
 	var count := mic_capture.get_frames_available()
 	if count <= 0:
+		mic_level = 0.0
 		return
 	var step: float = AudioServer.get_mix_rate() / VOICE_RATE
 	var fresh := PackedFloat32Array()
@@ -7670,6 +7698,7 @@ func _voice(delta: float) -> void:
 			voice_sum = 0.0
 			voice_count = 0
 			voice_phase -= step
+	mic_level = peak
 	if peak > 0.08:
 		voice_hang = 0.4
 	if voice_hang > 0.0:
@@ -7736,15 +7765,6 @@ func _check_mods() -> void:
 		set_menu.rotation.y = atan2(facing.x, facing.z)
 	if rainbow and not player_it:
 		skin.albedo_color = Color.from_hsv(fmod(Time.get_ticks_msec() / 2500.0, 1.0), 0.85, 1.0)
-	if say_menu.visible and hands[0].visible:
-		var above := hands[0].global_position + Vector3(0, 0.42, 0)
-		var toward := camera.global_position - above
-		say_menu.global_position = above
-		say_menu.rotation.y = atan2(toward.x, toward.z)
-	var type_button := controllers[0].is_button_pressed("ax_button")
-	if type_button and not held[3]:
-		_toggle_say()
-	held[3] = type_button
 	var menu_button := controllers[0].is_button_pressed("by_button")
 	if menu_button and not held[0]:
 		if developer:
