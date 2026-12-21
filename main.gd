@@ -5160,7 +5160,7 @@ func _boss_frame(delta: float) -> void:
 	if boss_held >= 0:
 		var hand := hands[boss_held]
 		boss_gun.global_transform = Transform3D(hand.global_basis.orthonormalized(), hand.global_position + (-hand.global_basis.z) * 0.1)
-		var pulled := trigger[boss_held] > 0.6 and not mod_menu.visible and not set_menu.visible and boss_hp > 0
+		var pulled: bool = trigger[boss_held] > 0.6 and not mod_menu.visible and not set_menu.visible and boss_hp > 0
 		if pulled:
 			boss_fire -= delta
 			while boss_fire <= 0.0 and boss_hp > 0:
