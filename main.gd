@@ -4437,47 +4437,41 @@ func _build_mimic() -> void:
 	mimic_true = Node3D.new()
 	mimic_true.visible = false
 	mimic.add_child(mimic_true)
-	var skinny := _material(Color(0.78, 0.75, 0.68))
-	var black := _material(Color(0.03, 0.03, 0.04))
-	var white := _glow(Color(1.0, 1.0, 0.92))
-	var teeth := _material(Color(0.95, 0.92, 0.8))
+	var black := _material(Color(0.02, 0.02, 0.025))
+	var sclera := _glow(Color(0.95, 0.88, 0.85))
+	var iris := _material(Color(0.04, 0.02, 0.02))
+	var blood := _material(Color(0.55, 0.04, 0.05))
 	for side in [-1.0, 1.0]:
 		var leg := CylinderMesh.new()
 		leg.top_radius = 0.035
-		leg.bottom_radius = 0.03
-		leg.height = 0.95
-		_mesh(leg, black, Vector3(side * 0.07, 0.475, 0), mimic_true)
+		leg.bottom_radius = 0.028
+		leg.height = 1.0
+		_mesh(leg, black, Vector3(side * 0.07, 0.5, 0), mimic_true)
 		var arm := CylinderMesh.new()
-		arm.top_radius = 0.026
-		arm.bottom_radius = 0.02
-		arm.height = 1.15
-		var limb := _mesh(arm, skinny, Vector3(side * 0.19, 1.15, 0.03), mimic_true)
-		limb.rotation.z = side * 0.07
+		arm.top_radius = 0.025
+		arm.bottom_radius = 0.018
+		arm.height = 1.3
+		var limb := _mesh(arm, black, Vector3(side * 0.18, 1.15, 0.03), mimic_true)
+		limb.rotation.z = side * 0.05
 	var chest := BoxMesh.new()
-	chest.size = Vector3(0.24, 0.8, 0.12)
-	_mesh(chest, black, Vector3(0, 1.3, 0), mimic_true)
+	chest.size = Vector3(0.22, 0.9, 0.1)
+	_mesh(chest, black, Vector3(0, 1.45, 0), mimic_true)
 	var neck := CylinderMesh.new()
-	neck.top_radius = 0.03
-	neck.bottom_radius = 0.035
-	neck.height = 0.3
-	_mesh(neck, skinny, Vector3(0, 1.8, 0), mimic_true)
+	neck.top_radius = 0.025
+	neck.bottom_radius = 0.03
+	neck.height = 0.35
+	_mesh(neck, black, Vector3(0, 2.0, 0), mimic_true)
 	mimic_head = Node3D.new()
-	mimic_head.position = Vector3(0, 2.0, 0)
+	mimic_head.position = Vector3(0, 2.25, 0)
 	mimic_true.add_child(mimic_head)
-	_ball(0.15, skinny, Vector3.ZERO, mimic_head).scale = Vector3(0.8, 1.35, 0.9)
+	_ball(0.14, black, Vector3.ZERO, mimic_head).scale = Vector3(0.8, 1.4, 0.85)
+	# no mouth: just two bloodshot eyes
 	for side in [-1.0, 1.0]:
-		_ball(0.07, black, Vector3(side * 0.07, 0.07, 0.09), mimic_head)
-		_ball(0.05, white, Vector3(side * 0.07, 0.07, 0.115), mimic_head)
-		_ball(0.013, black, Vector3(side * 0.07, 0.07, 0.163), mimic_head)
-	var mouth := BoxMesh.new()
-	mouth.size = Vector3(0.16, 0.11, 0.03)
-	_mesh(mouth, black, Vector3(0, -0.1, 0.1), mimic_head)
-	for k in 9:
-		var tooth := BoxMesh.new()
-		tooth.size = Vector3(0.011, 0.03, 0.01)
-		var x := (k - 4.0) * 0.017
-		_mesh(tooth, teeth, Vector3(x, -0.055, 0.118), mimic_head)
-		_mesh(tooth, teeth, Vector3(x, -0.145, 0.118), mimic_head)
+		_ball(0.05, blood, Vector3(side * 0.065, 0.045, 0.092), mimic_head).scale = Vector3(1.0, 0.9, 0.6)
+		_ball(0.046, sclera, Vector3(side * 0.065, 0.06, 0.1), mimic_head).scale = Vector3(1.0, 0.95, 0.6)
+		_ball(0.03, iris, Vector3(side * 0.065, 0.058, 0.125), mimic_head).scale = Vector3(1.0, 1.0, 0.4)
+		_ball(0.007, _glow(Color.WHITE), Vector3(side * 0.065 - 0.01, 0.07, 0.134), mimic_head)
+	mimic_true.scale = Vector3.ONE * 1.2
 	_mimic_reset()
 
 func _mimic_reset() -> void:
@@ -4570,11 +4564,16 @@ func _mimic_chase(delta: float) -> void:
 		_buzz(1, 1.0, 0.5)
 		return
 	mimic.rotation.y = atan2(flat.x, flat.z)
-	mimic.global_position += flat.normalized() * 8.5 * delta
-	var t := Time.get_ticks_msec() / 1000.0
-	mimic_true.rotation.z = sin(t * 14.0) * 0.1
-	mimic_true.position.y = absf(sin(t * 10.0)) * 0.12
-	mimic_head.rotation = Vector3(sin(t * 31.0) * 0.12, sin(t * 53.0) * 0.18, sin(t * 37.0) * 0.2)
+	# Baldi-style: it freezes, then lunges, over and over, very fast, and its pose snaps
+	var beat := fmod(mimic_chase_clock, 0.3)
+	if beat < 0.14:
+		var step := minf(28.0 * delta, maxf(gap - 0.5, 0.0))
+		mimic.global_position += flat.normalized() * step
+	if fmod(mimic_chase_clock, 0.3) < delta:
+		mimic_true.rotation.z = randf_range(-0.12, 0.12)
+		mimic_true.rotation.x = randf_range(0.15, 0.4)
+		mimic_head.rotation = Vector3(randf_range(-0.3, 0.3), randf_range(-0.4, 0.4), randf_range(-0.5, 0.5))
+		_play("tag", mimic.global_position)
 	# a thudding in the controllers that gets stronger as it closes in
 	if fmod(mimic_chase_clock, 0.35) < delta:
 		var close := clampf(1.0 - gap / 25.0, 0.1, 1.0)
