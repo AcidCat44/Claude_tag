@@ -433,6 +433,14 @@ var boss_hud: Node3D
 var boss_fill: MeshInstance3D
 var boss_label: Label3D
 var boss_note: Label3D
+var boss_hp_fill: MeshInstance3D
+var boss_hp_label: Label3D
+var boss_note_t := 0.0
+var boss_dead_p := 0.0
+var player_hp := 100.0
+var hp_clock := 0.0
+var disaster_clock := 6.0
+var disasters: Array = []
 var mimic_chase_clock := 0.0
 var mimic_goal := Vector3.ZERO
 var mimic_wait := 0.0
@@ -5086,6 +5094,12 @@ func _boss_start() -> void:
 	boss_flash = 0.0
 	boss_held = -1
 	boss_fire = 0.0
+	player_hp = 100.0
+	boss_dead_p = 0.0
+	hp_clock = 0.0
+	disaster_clock = 6.0
+	boss_note_t = 0.0
+	_boss_clear()
 	boss_tree.position = Vector3.ZERO
 	boss_tree.rotation = Vector3.ZERO
 	boss_mat.albedo_color = Color(0.42, 0.28, 0.17)
@@ -5108,6 +5122,12 @@ func _boss_ensure() -> bool:
 		boss_label.render_priority = 12
 		_hud_bar(Vector3(0, 0, 0), Vector2(0.62, 0.026), Color(0.0, 0.0, 0.0, 0.65), boss_hud)
 		boss_fill = _hud_bar(Vector3(0, 0, 0.001), Vector2(1.0, 0.018), Color(0.85, 0.15, 0.15), boss_hud)
+		_layers(boss_hud, 4)
+		boss_hp_label = _cam_text("HEALTH 100", Vector3(-0.34, -0.65, 0), boss_hud, 0.0011)
+		boss_hp_label.no_depth_test = true
+		boss_hp_label.render_priority = 12
+		_hud_bar(Vector3(-0.34, -0.69, 0), Vector2(0.4, 0.03), Color(0.0, 0.0, 0.0, 0.6), boss_hud)
+		boss_hp_fill = _hud_bar(Vector3(-0.34, -0.69, 0.001), Vector2(1.0, 0.022), Color(0.3, 0.9, 0.4), boss_hud)
 		_layers(boss_hud, 4)
 		boss_note = _cam_text("", Vector3(0, 0.05, -0.9), camera, 0.003)
 		boss_note.no_depth_test = true
@@ -5137,6 +5157,165 @@ func _boss_shoot(hand: int) -> void:
 	_play("click", start)
 	_buzz(hand, 0.5, 0.04)
 
+func _put(label: Label3D, words: String) -> void:
+	if label.text != words:
+		label.text = words
+
+func _boss_say(words: String, seconds: float, colour := Color(1.0, 0.85, 0.3)) -> void:
+	boss_note.modulate = colour
+	_put(boss_note, words)
+	boss_note_t = seconds
+
+func _boss_hurt(amount: float) -> void:
+	if boss_dead_p > 0.0 or boss_hp <= 0:
+		return
+	player_hp -= amount
+	hp_clock = 0.0
+	horror_flash = maxf(horror_flash, 0.5)
+	if player_hp <= 0.0:
+		player_hp = 0.0
+		boss_dead_p = 3.0
+		boss_held = -1
+		horror_lock = player.global_position
+		_boss_clear()
+		_boss_say("YOU DIED", 3.0, Color(1.0, 0.2, 0.2))
+		horror_flash = 1.5
+
+func _boss_clear() -> void:
+	for d in disasters:
+		for key in ["warn", "rock", "node"]:
+			if d.has(key) and is_instance_valid(d[key]):
+				(d[key] as Node).queue_free()
+	disasters.clear()
+
+func _alpha_mat(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return m
+
+func _boss_ring(spot: Vector3, radius: float, c: Color) -> MeshInstance3D:
+	var disc := CylinderMesh.new()
+	disc.top_radius = radius
+	disc.bottom_radius = radius
+	disc.height = 0.04
+	return _mesh(disc, _alpha_mat(c), spot + Vector3(0, 0.06, 0), self)
+
+# a random place near the player, inside the field
+func _boss_spot() -> Vector3:
+	var p := player.global_position
+	var x := clampf(p.x + randf_range(-14.0, 14.0), -110.0, 110.0)
+	var z := clampf(p.z + randf_range(-14.0, 14.0), BOSS_AT.z - 110.0, BOSS_AT.z + 110.0)
+	return Vector3(x, BOSS_AT.y, z)
+
+func _disaster(kind: String) -> void:
+	var count := 1
+	match kind:
+		"meteor":
+			count = 3 + boss_phase * 3
+			_boss_say("SPREAD CALLS DOWN METEORS", 2.5)
+		"bolt":
+			count = 3 + boss_phase * 2
+			_boss_say("SPREAD CALLS DOWN LIGHTNING", 2.5)
+		"twister":
+			_boss_say("SPREAD RAISES A TORNADO", 2.5)
+		"quake":
+			_boss_say("SPREAD SHAKES THE GROUND", 2.5)
+	for i in count:
+		_disaster_at(kind, _boss_spot())
+
+func _disaster_at(kind: String, spot: Vector3) -> void:
+	match kind:
+		"meteor":
+			var warn := _boss_ring(spot, 6.0, Color(1.0, 0.15, 0.05, 0.35))
+			var rock := _ball(1.3, _glow(Color(1.0, 0.45, 0.1)), spot + Vector3(0, 90, 0), self)
+			disasters.append({"kind": "meteor", "t": 1.6, "spot": spot, "warn": warn, "rock": rock})
+		"bolt":
+			var warn := _boss_ring(spot, 3.5, Color(1.0, 0.95, 0.3, 0.4))
+			disasters.append({"kind": "bolt", "t": 1.1, "spot": spot, "warn": warn})
+		"twister":
+			var whirl := Node3D.new()
+			add_child(whirl)
+			var dust := _alpha_mat(Color(0.55, 0.5, 0.45, 0.5))
+			for k in 7:
+				var layer := CylinderMesh.new()
+				layer.top_radius = 1.2 + k * 1.1
+				layer.bottom_radius = 0.8 + k * 0.9
+				layer.height = 3.0
+				_mesh(layer, dust, Vector3(0, 1.5 + k * 3.0, 0), whirl)
+			whirl.global_position = spot
+			disasters.append({"kind": "twister", "t": 14.0, "node": whirl})
+		"quake":
+			disasters.append({"kind": "quake", "t": 5.0})
+
+func _boss_disasters(delta: float) -> void:
+	var feet := player.global_position
+	var i := disasters.size() - 1
+	while i >= 0:
+		var d: Dictionary = disasters[i]
+		d.t -= delta
+		match d.kind:
+			"meteor":
+				var rock: Node3D = d.rock
+				var spot: Vector3 = d.spot
+				rock.global_position = spot + Vector3(0, 90.0 * maxf(d.t, 0.0) / 1.6, 0)
+				if d.t <= 0.0:
+					(d.warn as Node).queue_free()
+					rock.queue_free()
+					var boom := _ball(1.0, _glow(Color(1.0, 0.6, 0.15)), spot + Vector3(0, 1.0, 0), self)
+					var grow := create_tween()
+					grow.tween_property(boom, "scale", Vector3.ONE * 6.0, 0.3)
+					grow.tween_callback(boom.queue_free)
+					_play("rock", spot)
+					if feet.distance_to(spot) < 7.0:
+						_boss_hurt(35.0)
+						_buzz(0, 1.0, 0.3)
+						_buzz(1, 1.0, 0.3)
+					disasters.remove_at(i)
+			"bolt":
+				if d.t <= 0.0:
+					var spot: Vector3 = d.spot
+					(d.warn as Node).queue_free()
+					var beam := BoxMesh.new()
+					beam.size = Vector3(0.5, 90.0, 0.5)
+					var strike := _mesh(beam, _glow(Color(1.0, 1.0, 0.8)), spot + Vector3(0, 45, 0), self)
+					get_tree().create_timer(0.18).timeout.connect(strike.queue_free)
+					_play("tag", spot)
+					if feet.distance_to(spot) < 4.0:
+						_boss_hurt(40.0)
+						_buzz(0, 1.0, 0.3)
+						_buzz(1, 1.0, 0.3)
+					disasters.remove_at(i)
+			"twister":
+				var whirl: Node3D = d.node
+				if d.t <= 0.0:
+					whirl.queue_free()
+					disasters.remove_at(i)
+				else:
+					whirl.rotation.y += delta * 6.0
+					var way := Vector3(feet.x - whirl.global_position.x, 0, feet.z - whirl.global_position.z)
+					var gap := way.length()
+					var step := minf(3.5 * delta, gap)
+					if gap > 0.01:
+						whirl.global_position += way.normalized() * step
+					if gap < 9.0:
+						var drag := -way.normalized() * 4.5 * delta
+						player.global_position += drag
+						_boss_hurt(10.0 * delta)
+						_buzz(0, 0.5, 0.05)
+						_buzz(1, 0.5, 0.05)
+			"quake":
+				boss_tree.position.x = sin(Time.get_ticks_msec() / 40.0) * 0.25 * minf(d.t, 1.0)
+				_boss_hurt(3.0 * delta)
+				_buzz(0, 0.35, 0.05)
+				_buzz(1, 0.35, 0.05)
+				if d.t <= 0.0:
+					boss_tree.position.x = 0.0
+					disasters.remove_at(i)
+		i -= 1
+
 func _boss_frame(delta: float) -> void:
 	if boss_gun == null or not _boss_ensure():
 		return
@@ -5144,15 +5323,38 @@ func _boss_frame(delta: float) -> void:
 	boss_hud.visible = here
 	if not here:
 		boss_held = -1
-		boss_note.text = ""
+		_put(boss_note, "")
+		if not disasters.is_empty():
+			_boss_clear()
 		return
+	# the red flash when you are hurt (the horror flash quad is shared)
+	horror_flash = maxf(horror_flash - delta * 1.8, 0.0)
+	horror_flash_quad.visible = horror_flash > 0.0
+	if horror_flash > 0.0:
+		(horror_flash_quad.material_override as StandardMaterial3D).albedo_color = Color(1.0, 0.0, 0.0, horror_flash * 0.35)
+	if boss_note_t > 0.0:
+		boss_note_t -= delta
+		if boss_note_t <= 0.0 and boss_hp > 0 and boss_dead_p <= 0.0:
+			_put(boss_note, "")
+	if boss_dead_p > 0.0:
+		boss_dead_p -= delta
+		boss_held = -1
+		if boss_dead_p <= 0.0:
+			player_hp = 100.0
+			disaster_clock = 6.0
+			_put(boss_note, "")
+			_teleport(BOSS_AT + BOSS_SPAWN)
+		else:
+			player.global_position = horror_lock
+			player.velocity = Vector3.ZERO
+			planted = [null, null]
 	# pick the gun up with grip, drop it by letting go
 	for i in 2:
 		if not hands[i].visible:
 			if boss_held == i:
 				boss_held = -1
 			continue
-		if boss_held == -1 and grips[i] > 0.6 and hands[i].global_position.distance_to(boss_gun.global_position) < 0.35:
+		if boss_held == -1 and boss_dead_p <= 0.0 and grips[i] > 0.6 and hands[i].global_position.distance_to(boss_gun.global_position) < 0.35:
 			boss_held = i
 			_buzz(i, 0.4, 0.06)
 		elif boss_held == i and grips[i] < 0.4:
@@ -5181,26 +5383,40 @@ func _boss_frame(delta: float) -> void:
 	if boss_hp <= BOSS_HP / 2 and boss_phase == 0:
 		boss_phase = 1
 		boss_mat.albedo_color = Color(0.85, 0.05, 0.05)
-		boss_note.text = "SPREAD IS ANGRY"
-		horror_flash = 0.0
+		_boss_say("SPREAD IS ANGRY", 2.5)
 		_sky()
 		_play("scream", camera.global_position)
-		get_tree().create_timer(2.5).timeout.connect(func(): if boss_hp > 0: boss_note.text = "")
 	boss_mat.emission_enabled = boss_flash > 0.0 or boss_phase > 0
 	boss_mat.emission = Color.WHITE if boss_flash > 0.0 else Color(0.9, 0.0, 0.0)
 	boss_mat.emission_energy_multiplier = 0.7 if boss_flash > 0.0 else 0.25
 	if boss_hp <= 0:
 		if boss_dead_t == 0.0:
-			boss_note.text = "SPREAD HAS FALLEN"
+			_boss_clear()
+			_boss_say("SPREAD HAS FALLEN", 99.0)
 			boss_mat.albedo_color = Color(0.05, 0.03, 0.03)
 			_play("scream", BOSS_AT)
 		boss_dead_t += delta
 		boss_tree.position.y = -minf(boss_dead_t, 10.0) * 7.0
 		boss_tree.rotation.z = sin(boss_dead_t * 30.0) * 0.01 * maxf(0.0, 4.0 - boss_dead_t)
+	elif boss_dead_p <= 0.0:
+		# natural disasters, faster and nastier once it is angry
+		disaster_clock -= delta
+		if disaster_clock <= 0.0:
+			disaster_clock = randf_range(5.0, 9.0) / (1.0 + boss_phase)
+			_disaster(["meteor", "bolt", "twister", "quake"][randi() % 4])
+		_boss_disasters(delta)
+		hp_clock += delta
+		if hp_clock > 6.0:
+			player_hp = minf(player_hp + 3.0 * delta, 100.0)
 	var share := float(boss_hp) / float(BOSS_HP)
 	boss_fill.scale.x = maxf(share, 0.001) * 0.6
 	boss_fill.position.x = -0.3 + share * 0.3
-	boss_label.text = "SPREAD   %d / %d" % [boss_hp, BOSS_HP]
+	_put(boss_label, "SPREAD   %d / %d" % [boss_hp, BOSS_HP])
+	var mine := clampf(player_hp / 100.0, 0.0, 1.0)
+	boss_hp_fill.scale.x = maxf(mine, 0.001) * 0.4
+	boss_hp_fill.position.x = -0.2 + mine * 0.2
+	(boss_hp_fill.material_override as StandardMaterial3D).albedo_color = Color(0.9, 0.2, 0.2).lerp(Color(0.3, 0.9, 0.4), mine)
+	_put(boss_hp_label, "HEALTH %d" % ceili(player_hp))
 
 func _horror_frame(delta: float) -> void:
 	if not _horror_ensure():
@@ -5209,7 +5425,7 @@ func _horror_frame(delta: float) -> void:
 	horror_hud.visible = here
 	if not here:
 		horror_flash_quad.visible = false
-		horror_note.text = ""
+		_put(horror_note, "")
 		if not gore_pieces.is_empty():
 			_gore_clear()
 		if wound_level != 0:
@@ -8088,15 +8304,15 @@ func _roster() -> void:
 			continue
 		if k == 0:
 			row.swatch.material_override = _flat(_my_colour())
-			row.name.text = player_name + " (YOU)"
+			_put(row.name, player_name + " (YOU)")
 			continue
 		var id: int = roster_ids[k - 1]
 		row.swatch.material_override = _flat(_remote_colour(id))
-		row.name.text = str(remotes[id].data.get("name", "PLAYER")).left(12)
+		_put(row.name, str(remotes[id].data.get("name", "PLAYER")).left(12))
 		row.name.modulate = Color(0.5, 1.0, 0.5) if speaking.has(id) else Color.WHITE
-		(row.mute.get_child(0) as Label3D).text = "MUTED" if muted_ids.has(id) else "MUTE"
-		(row.report.get_child(0) as Label3D).text = "SENT" if reported_ids.has(id) else "REPORT"
-	roster_mic.text = "MIC ON" if voice_on else "MIC OFF"
+		_put(row.mute.get_child(0), "MUTED" if muted_ids.has(id) else "MUTE")
+		_put(row.report.get_child(0), "SENT" if reported_ids.has(id) else "REPORT")
+	_put(roster_mic, "MIC ON" if voice_on else "MIC OFF")
 
 func _mute_id(id: int) -> void:
 	if not remotes.has(id):

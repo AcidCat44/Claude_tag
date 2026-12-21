@@ -948,6 +948,25 @@ func run() -> void:
 	await ticks(15)
 	expect(game.area == game.Area.BOSS and game.boss_hp == 10000 and game.boss_hud.visible, "the boss field opens from the dev menu")
 	expect(game.track == "boss", "with the boss music")
+	game.disaster_clock = 9999.0
+	game._disaster_at("meteor", game.player.global_position)
+	await ticks(130)
+	expect(game.player_hp < 100.0 and game.disasters.is_empty(), "a meteor landing on you hurts (%d)" % game.player_hp)
+	var before: float = game.player_hp
+	game._disaster_at("bolt", game.player.global_position)
+	await ticks(90)
+	expect(game.player_hp < before, "lightning hurts")
+	game._disaster_at("twister", game.BOSS_AT + Vector3(0, 0, 40))
+	game._disaster_at("quake", Vector3.ZERO)
+	await ticks(5)
+	expect(game.disasters.size() == 2, "a tornado and an earthquake are running")
+	game._boss_clear()
+	game.player_hp = 1.0
+	game._boss_hurt(5.0)
+	expect(game.boss_dead_p > 0.0 and game.boss_note.text == "YOU DIED", "you can die in the boss field")
+	await ticks(250)
+	expect(game.player_hp == 100.0 and game.boss_dead_p <= 0.0, "and you come back with full health")
+	game.disaster_clock = 9999.0
 	game.boss_gun.global_position = game.BOSS_AT + Vector3(0, 6, 40)
 	game.boss_gun.global_rotation = Vector3.ZERO
 	await ticks(2)
