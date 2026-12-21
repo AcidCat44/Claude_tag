@@ -169,6 +169,26 @@ func run() -> void:
 		await process_frame
 	root.get_texture().get_image().save_png("res://shots/dev_menu.png")
 	game._toggle_mods()
+	game._press("menu_horror", null)
+	game.mimic_enabled = false
+	for i in 30:
+		await physics_frame
+	game._sky()
+	camera.position = game.HORROR_AT + Vector3(0, 1.6, 6)
+	camera.look_at(game.HORROR_AT + Vector3(0, 2.0, -29))
+	camera.make_current()
+	for i in 10:
+		await process_frame
+	root.get_texture().get_image().save_png("res://shots/horror_forest.png")
+	game.mimic.global_position = game.HORROR_AT + Vector3(0, 0, -2)
+	game.mimic_cat.visible = false
+	game.mimic_true.visible = true
+	game.mimic.rotation.y = PI
+	camera.position = game.HORROR_AT + Vector3(0, 1.4, -4.2)
+	camera.look_at(game.HORROR_AT + Vector3(0, 1.9, -2))
+	for i in 10:
+		await process_frame
+	root.get_texture().get_image().save_png("res://shots/horror_mimic.png")
 	game._teleport(game.STUMP_AT + Vector3(0, game.HIGH + 0.75, 0))
 	for i in 20:
 		await physics_frame

@@ -401,6 +401,19 @@ var horror_lock := Vector3.ZERO
 var gore_on := true
 var gore_root: Node3D
 var gore_pieces: Array = []
+var mimic: Node3D
+var mimic_cat: Node3D
+var mimic_true: Node3D
+var mimic_head: Node3D
+var mimic_state := 0
+var mimic_scare := 0.0
+var mimic_goal := Vector3.ZERO
+var mimic_wait := 0.0
+var mimic_unseen := 99.0
+var mimic_enabled := true
+var say_menu: Node3D
+var say_label: Label3D
+var say_text := ""
 var gore_splats := 0
 var gore_wave: MeshInstance3D
 var gore_wave_t := 0.0
@@ -438,7 +451,7 @@ var master_level := 10
 var haptics_on := true
 var gun := ""
 var low_gravity := false
-var held := [false, false, false]    # Y button, trigger, left menu button
+var held := [false, false, false, false]    # Y button, trigger, left menu button, X button
 var hand_mode := [false, false]
 var last_rel: Array = [null, null]
 var settle := [0, 0]
@@ -479,6 +492,7 @@ func _ready() -> void:
 	_build_menu()
 	_build_mod_menu()
 	_build_set_menu()
+	_build_say_menu()
 	net = Net.new()
 	add_child(net)
 	net.received.connect(_on_message)
@@ -662,6 +676,9 @@ func _apply_settings() -> void:
 	file.save("user://settings.cfg")
 
 func _press(action: String, value: Variant) -> void:
+	if action.begins_with("say"):
+		_say_press(action, value)
+		return
 	match action:
 		"camtoggle": _toggle_camera()
 		"cambring":
@@ -1383,9 +1400,9 @@ func _sky() -> void:
 		density = 0.001
 		ambient = Color(1.0, 1.0, 1.0)
 	if area == Area.HORROR:
-		colour = Color(0.75, 0.78, 0.85)
-		density = 0.001
-		ambient = Color(0.9, 0.92, 1.0)
+		colour = Color(0.5, 0.76, 1.0)
+		density = 0.0012
+		ambient = Color(1.0, 1.0, 1.0)
 	if area == Area.SKYLANDS:
 		colour = Color(0.45, 0.7, 1.0)
 		density = 0.0012
@@ -1395,7 +1412,7 @@ func _sky() -> void:
 		density = 0.018
 		ambient = Color(0.2, 0.2, 0.3)
 	if sun_light:
-		sun_light.light_energy = 0.0 if area == Area.CAVE else (0.5 if area == Area.CITY or area == Area.SCHOOL or area == Area.HORROR else 0.9)
+		sun_light.light_energy = 0.0 if area == Area.CAVE else (0.5 if area == Area.CITY or area == Area.SCHOOL else 0.9)
 	sky.background_color = colour
 	sky.fog_light_color = colour
 	sky.fog_density = density
@@ -2823,7 +2840,7 @@ func _check_buttons() -> void:
 			for k in buttons.size():
 				var b: Dictionary = buttons[k]
 				var node: Node3D = b.node
-				if not node.is_visible_in_tree() or (i == 0 and (mod_menu.is_ancestor_of(node) or set_menu.is_ancestor_of(node))) or (i == cam_held and cam_node.is_ancestor_of(node)):
+				if not node.is_visible_in_tree() or (i == 0 and (mod_menu.is_ancestor_of(node) or set_menu.is_ancestor_of(node) or say_menu.is_ancestor_of(node))) or (i == cam_held and cam_node.is_ancestor_of(node)):
 					continue          # the mod menu rides on the left hand
 				var local: Vector3 = node.to_local(hands[i].global_position)
 				var half: Vector3 = b.half
@@ -3179,7 +3196,7 @@ func _water_level(p: Vector3) -> float:
 
 func _in_bounds(p: Vector3) -> bool:
 	if p.z > 700.0:
-		return absf(p.x) < 15.4 and absf(p.z - HORROR_AT.z) < 15.4 and p.y > -1.0 and p.y < 4.9
+		return absf(p.x) < HORROR_HALF and absf(p.z - HORROR_AT.z) < HORROR_HALF and p.y > -1.0 and p.y < 40.0
 	if p.z < -300.0:
 		return absf(p.x) < 200.0 and absf(p.z - SKYLANDS_AT.z) < 200.0 and p.y > -90.0 and p.y < 130.0
 	if p.x < -300.0:
@@ -4283,21 +4300,17 @@ func _gore_frame(delta: float) -> void:
 		node.rotation += (piece.spin as Vector3) * delta
 		# the room has walls, and they get splattered
 		for axis in [0, 2]:
-			var lo: float = (HORROR_AT.x if axis == 0 else HORROR_AT.z) - 15.3
-			var hi: float = lo + 30.6
+			var lo: float = (HORROR_AT.x if axis == 0 else HORROR_AT.z) - 29.3
+			var hi: float = lo + 58.6
 			if node.position[axis] < lo or node.position[axis] > hi:
 				var past_low: bool = node.position[axis] < lo
 				node.position[axis] = clampf(node.position[axis], lo, hi)
 				vel[axis] *= -0.35
-				if randf() < 0.5:
-					var spot := node.position
-					spot[axis] = lo + 0.02 if past_low else hi - 0.02
-					_splat(spot, Vector3(0, 0, PI / 2.0) if axis == 0 else Vector3(PI / 2.0, 0, 0), randf_range(0.06, 0.3))
-		if node.position.y > 4.9:
-			node.position.y = 4.9
+				if past_low:
+					vel[axis] = absf(vel[axis])
+		if node.position.y > 40.0:
+			node.position.y = 40.0
 			vel.y = -absf(vel.y) * 0.2
-			if randf() < 0.5:
-				_splat(Vector3(node.position.x, 4.985, node.position.z), Vector3.ZERO, randf_range(0.08, 0.35))
 		var radius: float = piece.r
 		if node.position.y < radius:
 			node.position.y = radius
@@ -4318,24 +4331,47 @@ func _gore_frame(delta: float) -> void:
 
 
 # ---------- HORROR MODE (very early test): hearts, sanity, and three boxes to try them on ----------
-# Nothing scary yet. A plain room with a HEAL box, a HURT box and a SANITY box.
+# A plain daytime forest with a HEAL pad, a HURT pad and a SANITY pad, and the mimic.
 # Hearts: 3. Sanity: starts at 100% and falls by 1% every 2 minutes.
+
+const HORROR_HALF := 29.4
 
 func _build_horror() -> void:
 	var room := Node3D.new()
 	room.position = HORROR_AT
 	add_child(room)
 	build_root = room
-	var grey := Color(0.72, 0.74, 0.78)
-	_deck(-16.0, 16.0, -16.0, 16.0, [], Color(0.55, 0.56, 0.6), "brick")
-	_block(Vector3(0, 5.5, 0), Vector3(33, 1, 33), Color(0.8, 0.8, 0.84), 0.0, "brick")
-	_wall_x(-15.8, -15.6, 15.6, [], grey)
-	_wall_x(15.8, -15.6, 15.6, [], grey)
-	_wall_z(-15.8, -15.6, 15.6, [], grey)
-	_wall_z(15.8, -15.6, 15.6, [], grey)
-	for x in [-9.0, 0.0, 9.0]:
-		for z in [-9.0, 0.0, 9.0]:
-			_neon(Vector3(x, 4.95, z), Vector3(2.0, 0.05, 0.5), Color(1.0, 1.0, 1.0))
+	_deck(-30.0, 30.0, -30.0, 30.0, [], Color(0.3, 0.55, 0.22), "grass")
+	for side in [-1.0, 1.0]:
+		_barrier(Vector3(side * 30.6, 20, 0), Vector3(1, 40, 62))
+		_barrier(Vector3(0, 20, side * 30.6), Vector3(62, 40, 1))
+	# the white sign at the edge of the forest
+	_panel(room, Vector3(0, 2.4, -29.0), Vector3(7.0, 3.4, 0.12), Color(1.0, 1.0, 1.0))
+	_panel(room, Vector3(-3.0, 0.7, -29.0), Vector3(0.14, 1.4, 0.14), Color(0.35, 0.27, 0.2))
+	_panel(room, Vector3(3.0, 0.7, -29.0), Vector3(0.14, 1.4, 0.14), Color(0.35, 0.27, 0.2))
+	var writing := _cam_text("ТЫ НЕ ДОЛЖЕН БЫТЬ ЗДЕСЬ\nОН СЛЫШИТ КАЖДОЕ СЛОВО\nНЕ ОСКОРБЛЯЙ ЕГО", Vector3(0, 2.4, -28.92), room, 0.013)
+	writing.modulate = Color(0.05, 0.05, 0.05)
+	writing.outline_modulate = Color(0.05, 0.05, 0.05)
+	# trees, with room kept round the places we stand
+	var random := RandomNumberGenerator.new()
+	random.seed = 777
+	var keep: Array[Vector2] = [Vector2(0, 9), Vector2(0, 3), Vector2(-8, -6), Vector2(0, -6), Vector2(8, -6), Vector2(-12, 12)]
+	var placed: Array[Vector2] = []
+	var tries := 0
+	while placed.size() < 95 and tries < 6000:
+		tries += 1
+		var spot := Vector2(random.randf_range(-27.5, 27.5), random.randf_range(-27.5, 27.5))
+		if keep.any(func(k): return k.distance_to(spot) < 5.5) or (absf(spot.x) < 6.0 and spot.y < -21.0) or placed.any(func(p): return p.distance_to(spot) < 4.2):
+			continue
+		placed.append(spot)
+		var base := Vector3(spot.x, 0, spot.y)
+		var radius := random.randf_range(0.3, 0.6)
+		var height := random.randf_range(5.0, 8.0)
+		_trunk(base, radius, height, Color(0.38, 0.27, 0.17))
+		for k in 3:
+			var offset := Vector3(random.randf_range(-0.8, 0.8), height - 0.4 + k * 0.7, random.randf_range(-0.8, 0.8))
+			_ball(random.randf_range(1.4, 2.2), _material(Color(0.2, 0.5 + k * 0.05, 0.16), "leaves", 0.7), base + offset, room)
+	# the three test pads
 	horror_zones.clear()
 	var defs := [
 		["HEAL", Vector3(-8, 0, -6), Color(0.2, 0.9, 0.4), "+1 HEART EVERY SECOND"],
@@ -4347,20 +4383,217 @@ func _build_horror() -> void:
 		var pad := BoxMesh.new()
 		pad.size = Vector3(3.5, 0.06, 3.5)
 		_mesh(pad, _glow(c), p + Vector3(0, 0.03, 0), room)
-		var glass := BoxMesh.new()
-		glass.size = Vector3(3.5, 2.6, 3.5)
-		var pane := StandardMaterial3D.new()
-		pane.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		pane.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		pane.albedo_color = Color(c.r, c.g, c.b, 0.2)
-		_mesh(glass, pane, p + Vector3(0, 1.3, 0), room)
-		_sign(d[0], p + Vector3(0, 3.3, 0), 0.0, 0.012)
-		_sign(d[3], p + Vector3(0, 2.8, 0), 0.0, 0.004)
+		_sign(d[0], p + Vector3(0, 1.6, 0), 0.0, 0.008)
 		horror_zones.append({"key": d[0], "centre": HORROR_AT + p})
-	_sign("HORROR MODE", Vector3(0, 4.0, -15.5), 0.0, 0.012)
-	_sign("very early test: step in a box and watch your hearts and sanity", Vector3(0, 3.0, -15.5), 0.0, 0.004)
 	_portal(Vector3(-12, 0, 12), "BACK TO STUMP", "gostump", null, Color(1.0, 0.9, 0.5), 1.4)
 	build_root = self
+	_build_mimic()
+
+# ---------- the mimic: looks like a player until you insult it ----------
+
+func _build_mimic() -> void:
+	mimic = Node3D.new()
+	add_child(mimic)
+	mimic_cat = _critter(Cats.fur_material(COLOURS[5 % COLOURS.size()]))
+	mimic_cat.get_node("Tag").text = "PEPPER7"
+	mimic.add_child(mimic_cat)
+	mimic_true = Node3D.new()
+	mimic_true.visible = false
+	mimic.add_child(mimic_true)
+	var skinny := _material(Color(0.78, 0.75, 0.68))
+	var black := _material(Color(0.03, 0.03, 0.04))
+	var white := _glow(Color(1.0, 1.0, 0.92))
+	var teeth := _material(Color(0.95, 0.92, 0.8))
+	for side in [-1.0, 1.0]:
+		var leg := CylinderMesh.new()
+		leg.top_radius = 0.035
+		leg.bottom_radius = 0.03
+		leg.height = 0.95
+		_mesh(leg, black, Vector3(side * 0.07, 0.475, 0), mimic_true)
+		var arm := CylinderMesh.new()
+		arm.top_radius = 0.026
+		arm.bottom_radius = 0.02
+		arm.height = 1.15
+		var limb := _mesh(arm, skinny, Vector3(side * 0.19, 1.15, 0.03), mimic_true)
+		limb.rotation.z = side * 0.07
+	var chest := BoxMesh.new()
+	chest.size = Vector3(0.24, 0.8, 0.12)
+	_mesh(chest, black, Vector3(0, 1.3, 0), mimic_true)
+	var neck := CylinderMesh.new()
+	neck.top_radius = 0.03
+	neck.bottom_radius = 0.035
+	neck.height = 0.3
+	_mesh(neck, skinny, Vector3(0, 1.8, 0), mimic_true)
+	mimic_head = Node3D.new()
+	mimic_head.position = Vector3(0, 2.0, 0)
+	mimic_true.add_child(mimic_head)
+	_ball(0.15, skinny, Vector3.ZERO, mimic_head).scale = Vector3(0.8, 1.35, 0.9)
+	for side in [-1.0, 1.0]:
+		_ball(0.07, black, Vector3(side * 0.07, 0.07, 0.09), mimic_head)
+		_ball(0.05, white, Vector3(side * 0.07, 0.07, 0.115), mimic_head)
+		_ball(0.013, black, Vector3(side * 0.07, 0.07, 0.163), mimic_head)
+	var mouth := BoxMesh.new()
+	mouth.size = Vector3(0.16, 0.11, 0.03)
+	_mesh(mouth, black, Vector3(0, -0.1, 0.1), mimic_head)
+	for k in 9:
+		var tooth := BoxMesh.new()
+		tooth.size = Vector3(0.011, 0.03, 0.01)
+		var x := (k - 4.0) * 0.017
+		_mesh(tooth, teeth, Vector3(x, -0.055, 0.118), mimic_head)
+		_mesh(tooth, teeth, Vector3(x, -0.145, 0.118), mimic_head)
+	_mimic_reset()
+
+func _mimic_reset() -> void:
+	if mimic == null:
+		return
+	mimic_state = 0
+	mimic_scare = 0.0
+	mimic_cat.visible = true
+	mimic_true.visible = false
+	mimic_true.rotation = Vector3.ZERO
+	mimic_unseen = 99.0
+	var random := RandomNumberGenerator.new()
+	random.randomize()
+	var spot := Vector2(random.randf_range(-24, 24), random.randf_range(-24, 4))
+	mimic.position = HORROR_AT + Vector3(spot.x, 0, spot.y)
+	mimic_goal = mimic.position
+	mimic_wait = random.randf_range(1.0, 3.0)
+
+func _horror_say(words: String) -> void:
+	var low := words.to_lower()
+	if area != Area.HORROR or mimic == null or mimic_state != 0 or horror_dead > 0.0:
+		return
+	if low.contains("suka") or low.contains("сука"):
+		_mimic_reveal()
+
+func _mimic_reveal() -> void:
+	mimic_state = 1
+	mimic_scare = 0.9
+	var eye := camera.global_position
+	var ahead := -camera.global_basis.z
+	ahead.y = 0.0
+	ahead = ahead.normalized() if ahead.length() > 0.01 else Vector3.FORWARD
+	mimic.global_position = Vector3(eye.x, HORROR_AT.y, eye.z) + ahead * 1.3
+	horror_lock = player.global_position
+	mimic_cat.visible = false
+	mimic_true.visible = true
+	mimic_true.rotation.x = 0.3
+	horror_flash = 1.0
+	_play("scream", mimic.global_position)
+	_play("scream", eye)
+	_buzz(0, 1.0, 0.3)
+	_buzz(1, 1.0, 0.3)
+
+func _mimic_scare_frame(delta: float) -> void:
+	mimic_scare -= delta
+	player.global_position = horror_lock
+	player.velocity = Vector3.ZERO
+	planted = [null, null]
+	var eye := camera.global_position
+	var flat := eye - mimic.global_position
+	mimic.rotation.y = atan2(flat.x, flat.z)
+	var t := Time.get_ticks_msec() / 1000.0
+	mimic_true.rotation.z = sin(t * 45.0) * 0.07
+	mimic_head.rotation = Vector3(sin(t * 31.0) * 0.12, sin(t * 53.0) * 0.18, sin(t * 37.0) * 0.2)
+	horror_flash = maxf(horror_flash, 0.5)
+	if mimic_scare <= 0.0:
+		hearts = 0
+		horror_dead = 3.0
+		horror_note.text = "YOU DIED\nDon't call it a bitch\nin Russian"
+		horror_flash = 1.5
+		_buzz(0, 1.0, 0.5)
+		_buzz(1, 1.0, 0.5)
+
+func _mimic_frame(delta: float) -> void:
+	if mimic == null or mimic_state != 0 or not mimic_enabled:
+		return
+	var me := mimic.global_position
+	var eye := camera.global_position
+	var flat := Vector3(eye.x - me.x, 0, eye.z - me.z)
+	if flat.length() < 12.0:
+		# it just stands and watches you, like a player who has not said anything
+		mimic.rotation.y = lerp_angle(mimic.rotation.y, atan2(flat.x, flat.z), minf(delta * 3.0, 1.0))
+		mimic_cat.position.y = 0.0
+	else:
+		var to_goal := mimic_goal - me
+		to_goal.y = 0.0
+		if to_goal.length() < 0.5:
+			mimic_wait -= delta
+			mimic_cat.position.y = 0.0
+			if mimic_wait <= 0.0:
+				mimic_wait = randf_range(2.0, 5.0)
+				mimic_goal = HORROR_AT + Vector3(randf_range(-24, 24), 0, randf_range(-24, 6))
+		else:
+			mimic.rotation.y = lerp_angle(mimic.rotation.y, atan2(to_goal.x, to_goal.z), minf(delta * 4.0, 1.0))
+			mimic.global_position += to_goal.normalized() * 1.6 * delta
+			mimic_cat.position.y = absf(sin(Time.get_ticks_msec() / 130.0)) * 0.03
+	# seeing it costs 60% of your sanity
+	var seen := false
+	var to_it := me + Vector3(0, 0.6, 0) - eye
+	if to_it.length() < 35.0 and (-camera.global_basis.z).dot(to_it.normalized()) > 0.85:
+		var query := PhysicsRayQueryParameters3D.create(eye, me + Vector3(0, 0.6, 0), 1)
+		seen = get_world_3d().direct_space_state.intersect_ray(query).is_empty()
+	if seen:
+		if mimic_unseen >= 15.0:
+			sanity = maxi(sanity - 60, 0)
+			horror_flash = maxf(horror_flash, 0.6)
+			_play("tag", eye)
+			_buzz(0, 0.6, 0.2)
+			_buzz(1, 0.6, 0.2)
+		mimic_unseen = 0.0
+	else:
+		mimic_unseen += delta
+
+# ---------- typing: the game cannot hear you, so the words are typed ----------
+
+func _build_say_menu() -> void:
+	say_menu = Node3D.new()
+	say_menu.visible = false
+	say_menu.scale = Vector3.ONE * 0.5
+	add_child(say_menu)
+	_panel(say_menu, Vector3(0, -0.02, -0.06), Vector3(1.3, 0.85, 0.02), Color(0.08, 0.12, 0.16))
+	say_label = _cam_text("_", Vector3(0, 0.27, -0.02), say_menu, 0.0026)
+	var plain := Color(0.2, 0.28, 0.4)
+	var rows := ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"]
+	for r in 3:
+		var row: String = rows[r]
+		for k in row.length():
+			var x := (k - (row.length() - 1) / 2.0) * 0.12
+			_dev_key(say_menu, Vector3(x, 0.12 - r * 0.15, 0), row[k], plain, "saykey", row[k].to_lower(), 0.1)
+	_dev_key(say_menu, Vector3(-0.45, -0.33, 0), "DEL", plain, "saydel", null, 0.28)
+	_dev_key(say_menu, Vector3(-0.15, -0.33, 0), "SPACE", plain, "saykey", " ", 0.28)
+	_dev_key(say_menu, Vector3(0.15, -0.33, 0), "SAY", Color(0.2, 0.5, 0.3), "saysend", null, 0.28)
+	_dev_key(say_menu, Vector3(0.45, -0.33, 0), "CLOSE", Color(0.5, 0.15, 0.15), "sayclose", null, 0.28)
+
+func _toggle_say() -> void:
+	if area != Area.HORROR:
+		say_menu.visible = false
+		return
+	say_menu.visible = not say_menu.visible
+	if say_menu.visible:
+		set_menu.visible = false
+		mod_menu.visible = false
+		var ahead := -camera.global_basis.z
+		ahead.y = 0
+		ahead = ahead.normalized() if ahead.length() > 0.01 else Vector3.FORWARD
+		say_menu.global_position = camera.global_position + ahead * 0.6 + Vector3.DOWN * 0.1
+		say_menu.rotation.y = atan2(-ahead.x, -ahead.z)
+		say_label.text = say_text + "_"
+
+func _say_press(action: String, value: Variant) -> void:
+	match action:
+		"saykey":
+			if say_text.length() < 24:
+				say_text += str(value)
+		"saydel": say_text = say_text.left(-1)
+		"saysend":
+			var words := say_text
+			say_text = ""
+			say_label.text = "SAID: " + words
+			_horror_say(words)
+			return
+		"sayclose": say_menu.visible = false
+	say_label.text = say_text + "_"
 
 func _heart(parent: Node3D, pos: Vector3, size: float) -> Node3D:
 	var root := Node3D.new()
@@ -4419,6 +4652,8 @@ func _horror_start() -> void:
 	horror_dead = 0.0
 	horror_flash = 0.0
 	horror_note.text = ""
+	say_text = ""
+	_mimic_reset()
 	_horror_show()
 
 func _horror_zone() -> String:
@@ -4469,6 +4704,7 @@ func _horror_frame(delta: float) -> void:
 			hearts = 3
 			horror_note.text = ""
 			_gore_clear()
+			_mimic_reset()
 			_teleport(HORROR_AT + HORROR_SPAWN)
 		else:
 			# a dead cat does not move: pushes, wings and gravity all do nothing
@@ -4477,6 +4713,11 @@ func _horror_frame(delta: float) -> void:
 			planted = [null, null]
 		_horror_show()
 		return
+	if mimic_scare > 0.0:
+		_mimic_scare_frame(delta)
+		_horror_show()
+		return
+	_mimic_frame(delta)
 	# sanity slips away: 1% every 2 minutes
 	sanity_clock += delta
 	while sanity_clock >= 120.0:
@@ -7493,6 +7734,15 @@ func _check_mods() -> void:
 		set_menu.rotation.y = atan2(facing.x, facing.z)
 	if rainbow and not player_it:
 		skin.albedo_color = Color.from_hsv(fmod(Time.get_ticks_msec() / 2500.0, 1.0), 0.85, 1.0)
+	if say_menu.visible and hands[0].visible:
+		var above := hands[0].global_position + Vector3(0, 0.42, 0)
+		var toward := camera.global_position - above
+		say_menu.global_position = above
+		say_menu.rotation.y = atan2(toward.x, toward.z)
+	var type_button := controllers[0].is_button_pressed("ax_button")
+	if type_button and not held[3]:
+		_toggle_say()
+	held[3] = type_button
 	var menu_button := controllers[0].is_button_pressed("by_button")
 	if menu_button and not held[0]:
 		if developer:
