@@ -441,6 +441,8 @@ var player_hp := 100.0
 var hp_clock := 0.0
 var disaster_clock := 6.0
 var disasters: Array = []
+var boss_hearts: Array = []
+var heart_clock := 8.0
 var mimic_chase_clock := 0.0
 var mimic_goal := Vector3.ZERO
 var mimic_wait := 0.0
@@ -5100,6 +5102,7 @@ func _boss_start() -> void:
 	disaster_clock = 6.0
 	boss_note_t = 0.0
 	_boss_clear()
+	heart_clock = 6.0
 	boss_tree.position = Vector3.ZERO
 	boss_tree.rotation = Vector3.ZERO
 	boss_mat.albedo_color = Color(0.42, 0.28, 0.17)
@@ -5123,7 +5126,7 @@ func _boss_ensure() -> bool:
 		_hud_bar(Vector3(0, 0, 0), Vector2(0.62, 0.026), Color(0.0, 0.0, 0.0, 0.65), boss_hud)
 		boss_fill = _hud_bar(Vector3(0, 0, 0.001), Vector2(1.0, 0.018), Color(0.85, 0.15, 0.15), boss_hud)
 		_layers(boss_hud, 4)
-		boss_hp_label = _cam_text("HEALTH 100", Vector3(-0.34, -0.65, 0), boss_hud, 0.0011)
+		boss_hp_label = _cam_text("HEALTH 100", Vector3(-0.34, -0.65, 0), boss_hud, 0.0014)
 		boss_hp_label.no_depth_test = true
 		boss_hp_label.render_priority = 12
 		_hud_bar(Vector3(-0.34, -0.69, 0), Vector2(0.4, 0.03), Color(0.0, 0.0, 0.0, 0.6), boss_hud)
@@ -5166,12 +5169,13 @@ func _boss_say(words: String, seconds: float, colour := Color(1.0, 0.85, 0.3)) -
 	_put(boss_note, words)
 	boss_note_t = seconds
 
-func _boss_hurt(amount: float) -> void:
+func _boss_hurt(amount: float, burst := true) -> void:
 	if boss_dead_p > 0.0 or boss_hp <= 0:
 		return
 	player_hp -= amount
 	hp_clock = 0.0
-	horror_flash = maxf(horror_flash, 0.5)
+	if burst:
+		horror_flash = maxf(horror_flash, 0.5)
 	if player_hp <= 0.0:
 		player_hp = 0.0
 		boss_dead_p = 3.0
@@ -5187,6 +5191,55 @@ func _boss_clear() -> void:
 			if d.has(key) and is_instance_valid(d[key]):
 				(d[key] as Node).queue_free()
 	disasters.clear()
+	for h in boss_hearts:
+		if is_instance_valid(h.node):
+			(h.node as Node).queue_free()
+	boss_hearts.clear()
+
+# a 3D heart that floats above the grass: walk into it to heal 40%
+func _boss_heart_at(spot: Vector3) -> void:
+	var root := Node3D.new()
+	add_child(root)
+	root.global_position = spot
+	var red := _glow(Color(1.0, 0.1, 0.2))
+	var diamond := BoxMesh.new()
+	diamond.size = Vector3(0.5, 0.5, 0.3)
+	var body := _mesh(diamond, red, Vector3(0, 0.0, 0), root)
+	body.rotation.z = PI / 4.0
+	for side in [-1.0, 1.0]:
+		_ball(0.27, red, Vector3(side * 0.18, 0.18, 0), root).scale.z = 0.6
+	root.scale = Vector3.ONE * 1.4
+	boss_hearts.append({"node": root, "t": 25.0, "base": spot.y})
+
+func _boss_heart_frame(delta: float) -> void:
+	heart_clock -= delta
+	if heart_clock <= 0.0 and boss_hearts.size() < 3:
+		heart_clock = randf_range(8.0, 14.0)
+		var near := player.global_position + Vector3(randf_range(-25.0, 25.0), 0, randf_range(-25.0, 25.0))
+		near.x = clampf(near.x, -110.0, 110.0)
+		near.z = clampf(near.z, BOSS_AT.z - 110.0, BOSS_AT.z + 110.0)
+		_boss_heart_at(Vector3(near.x, BOSS_AT.y + 1.1, near.z))
+	var feet := player.global_position
+	var i := boss_hearts.size() - 1
+	while i >= 0:
+		var h: Dictionary = boss_hearts[i]
+		var node: Node3D = h.node
+		h.t -= delta
+		node.rotation.y += delta * 2.0
+		node.position.y = h.base + sin(Time.get_ticks_msec() / 350.0) * 0.15
+		var flat := Vector2(feet.x - node.global_position.x, feet.z - node.global_position.z).length()
+		if flat < 1.4 and absf(feet.y + 0.5 - node.global_position.y) < 3.0:
+			player_hp = minf(player_hp + 40.0, 100.0)
+			_boss_say("+40% HEALTH", 1.5, Color(0.4, 1.0, 0.5))
+			_play("munch", node.global_position)
+			_buzz(0, 0.7, 0.12)
+			_buzz(1, 0.7, 0.12)
+			node.queue_free()
+			boss_hearts.remove_at(i)
+		elif h.t <= 0.0:
+			node.queue_free()
+			boss_hearts.remove_at(i)
+		i -= 1
 
 func _alpha_mat(c: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -5303,12 +5356,12 @@ func _boss_disasters(delta: float) -> void:
 					if gap < 9.0:
 						var drag := -way.normalized() * 4.5 * delta
 						player.global_position += drag
-						_boss_hurt(10.0 * delta)
+						_boss_hurt(10.0 * delta, false)
 						_buzz(0, 0.5, 0.05)
 						_buzz(1, 0.5, 0.05)
 			"quake":
 				boss_tree.position.x = sin(Time.get_ticks_msec() / 40.0) * 0.25 * minf(d.t, 1.0)
-				_boss_hurt(3.0 * delta)
+				_boss_hurt(3.0 * delta, false)
 				_buzz(0, 0.35, 0.05)
 				_buzz(1, 0.35, 0.05)
 				if d.t <= 0.0:
@@ -5405,6 +5458,7 @@ func _boss_frame(delta: float) -> void:
 			disaster_clock = randf_range(5.0, 9.0) / (1.0 + boss_phase)
 			_disaster(["meteor", "bolt", "twister", "quake"][randi() % 4])
 		_boss_disasters(delta)
+		_boss_heart_frame(delta)
 		hp_clock += delta
 		if hp_clock > 6.0:
 			player_hp = minf(player_hp + 3.0 * delta, 100.0)

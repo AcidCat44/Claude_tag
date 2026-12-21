@@ -967,6 +967,12 @@ func run() -> void:
 	await ticks(250)
 	expect(game.player_hp == 100.0 and game.boss_dead_p <= 0.0, "and you come back with full health")
 	game.disaster_clock = 9999.0
+	game.heart_clock = 9999.0
+	game.player_hp = 30.0
+	game._boss_heart_at(game.player.global_position + Vector3(0, 1.0, 0))
+	await ticks(5)
+	expect(game.player_hp == 70.0 and game.boss_hearts.is_empty(), "a heart heals 40%% (%d)" % game.player_hp)
+	game.player_hp = 100.0
 	game.boss_gun.global_position = game.BOSS_AT + Vector3(0, 6, 40)
 	game.boss_gun.global_rotation = Vector3.ZERO
 	await ticks(2)
