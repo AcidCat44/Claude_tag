@@ -16,7 +16,7 @@ const CITY_LONG := 64.0
 const CITY_HALF := 22.0
 const CEILING := 16.0
 const SKY := Vector3(0, 40, 0)     # the tutorial room, above everything
-enum Area { FOREST, CITY, SKY_ROOM, MENU, SHORE, CAVE, SCHOOL, SKYLANDS, HORROR }
+enum Area { FOREST, CITY, SKY_ROOM, MENU, SHORE, CAVE, SCHOOL, SKYLANDS, HORROR, BOSS }
 const MENU_AT := Vector3(0, 100, 0)
 const LAVENDER := Color(0.68, 0.68, 0.82)
 const STUMP := 4.0          # inner radius of the clubhouse
@@ -80,6 +80,9 @@ const SCHOOL_SPAWN := Vector3(-33.0, 0.75, 0.0)
 const SKYLANDS_AT := Vector3(0, 0, -600)
 const HORROR_AT := Vector3(0, 0, 2000)
 const HORROR_SPAWN := Vector3(0, 0.75, 10)
+const BOSS_AT := Vector3(0, 0, 4000)
+const BOSS_SPAWN := Vector3(0, 0.75, 70)
+const BOSS_HP := 10000
 const SKYLANDS_SPAWN := Vector3(0, 0.75, 3.0)
 const MINE_Y := -60.0
 const MINE_N := 5
@@ -412,6 +415,24 @@ var mic_level := 0.0
 var mic_state := ""
 var horror_noise: FastNoiseLite
 var mimic_gaze := 0.0
+var mimic_kill := 0.0
+var mimic_black := false
+var boss_built := false
+var boss_tree: Node3D
+var boss_mat: StandardMaterial3D
+var boss_body: StaticBody3D
+var boss_gun: Node3D
+var boss_muzzle: Node3D
+var boss_held := -1
+var boss_fire := 0.0
+var boss_hp := BOSS_HP
+var boss_phase := 0
+var boss_flash := 0.0
+var boss_dead_t := 0.0
+var boss_hud: Node3D
+var boss_fill: MeshInstance3D
+var boss_label: Label3D
+var boss_note: Label3D
 var mimic_chase_clock := 0.0
 var mimic_goal := Vector3.ZERO
 var mimic_wait := 0.0
@@ -481,7 +502,7 @@ func _ready() -> void:
 	_make_sounds()
 	build_root = self
 	music = AudioStreamPlayer.new()
-	for title in ["menu", "vessel", "forest", "city", "tag", "credits"]:
+	for title in ["menu", "vessel", "forest", "city", "tag", "credits", "boss"]:
 		var song: AudioStreamOggVorbis = load("res://music/%s.ogg" % title)
 		song.loop = true
 		tracks[title] = song
@@ -1403,6 +1424,10 @@ func _sky() -> void:
 		colour = Color(0.5, 0.76, 1.0)
 		density = 0.005
 		ambient = Color(1.0, 1.0, 1.0)
+	if area == Area.BOSS:
+		colour = Color(0.55, 0.76, 1.0) if boss_phase == 0 else Color(1.0, 0.38, 0.34)
+		density = 0.0008
+		ambient = Color(1.0, 1.0, 1.0) if boss_phase == 0 else Color(1.0, 0.7, 0.7)
 	if area == Area.SKYLANDS:
 		colour = Color(0.45, 0.7, 1.0)
 		density = 0.0012
@@ -3194,6 +3219,8 @@ func _water_level(p: Vector3) -> float:
 	return -1000.0
 
 func _in_bounds(p: Vector3) -> bool:
+	if p.z > 3000.0:
+		return absf(p.x) < 119.0 and absf(p.z - BOSS_AT.z) < 119.0 and p.y > -5.0 and p.y < 80.0
 	if p.z > 700.0:
 		return absf(p.x) < HORROR_HALF and absf(p.z - HORROR_AT.z) < HORROR_HALF and p.y > -5.0 and p.y < 80.0
 	if p.z < -300.0:
@@ -3220,6 +3247,8 @@ func _area() -> Area:
 	var p := camera.global_position
 	if p.z < -300.0:
 		return Area.SKYLANDS
+	if p.z > 3000.0:
+		return Area.BOSS
 	if p.z > 700.0:
 		return Area.HORROR
 	if p.x < -300.0:
@@ -3236,7 +3265,7 @@ func _area() -> Area:
 
 # the city is always casual
 func _mode_now() -> String:
-	return "CASUAL" if area == Area.CITY or area == Area.SHORE or area == Area.CAVE or area == Area.SCHOOL or area == Area.SKYLANDS or area == Area.HORROR else MODES[mode]
+	return "CASUAL" if area == Area.CITY or area == Area.SHORE or area == Area.CAVE or area == Area.SCHOOL or area == Area.SKYLANDS or area == Area.HORROR or area == Area.BOSS else MODES[mode]
 
 # ---------- bots and game modes ----------
 
@@ -4692,6 +4721,9 @@ func _mimic_reset() -> void:
 	mimic_true.visible = false
 	mimic_true.rotation = Vector3.ZERO
 	mimic_head.rotation = Vector3.ZERO
+	mimic_head.scale = Vector3.ONE
+	mimic_black = false
+	mimic_kill = 0.0
 	mimic_unseen = 99.0
 	mic_talk = 0.0
 	mimic_gaze = 0.0
@@ -4769,11 +4801,13 @@ func _mimic_chase(delta: float) -> void:
 	var gap := flat.length()
 	mimic_chase_clock += delta
 	if gap < 0.9:
-		hearts = 0
-		horror_dead = 3.0
+		# it grabs you: it snaps right up to your face and its head swells and shakes
+		mimic_state = 2
+		mimic_kill = 0.9
 		horror_lock = player.global_position
-		horror_note.text = "YOU DIED\nDon't call it a bitch\nin Russian"
-		horror_flash = 1.5
+		mimic.global_position = Vector3(eye.x, mimic.global_position.y, eye.z) - flat.normalized() * 0.75
+		mimic_true.rotation = Vector3(0.6, 0, 0)
+		horror_flash = 1.0
 		_play("scream", eye)
 		_buzz(0, 1.0, 0.5)
 		_buzz(1, 1.0, 0.5)
@@ -4798,11 +4832,35 @@ func _mimic_chase(delta: float) -> void:
 	if fmod(mimic_chase_clock, 2.5) < delta and mimic_chase_clock > 1.0:
 		_play("scream", mimic.global_position)
 
+func _mimic_kill_frame(delta: float) -> void:
+	mimic_kill -= delta
+	player.global_position = horror_lock
+	player.velocity = Vector3.ZERO
+	planted = [null, null]
+	var eye := camera.global_position
+	var flat := eye - mimic.global_position
+	mimic.rotation.y = atan2(flat.x, flat.z)
+	var t := Time.get_ticks_msec() / 1000.0
+	mimic_head.rotation = Vector3(sin(t * 60.0) * 0.25, sin(t * 47.0) * 0.3, sin(t * 52.0) * 0.35)
+	mimic_head.scale = Vector3.ONE * (1.0 + (0.9 - maxf(mimic_kill, 0.0)) * 1.2)
+	horror_flash = maxf(horror_flash, 0.7)
+	if mimic_kill <= 0.0:
+		hearts = 0
+		horror_dead = 3.0
+		horror_note.text = "YOU DIED\nDon't call it a bitch\nin Russian"
+		mimic_black = true
+		horror_flash = 0.0
+		_buzz(0, 1.0, 0.4)
+		_buzz(1, 1.0, 0.4)
+
 func _mimic_frame(delta: float) -> void:
 	if mimic == null or not mimic_enabled:
 		return
 	if mimic_state == 1:
 		_mimic_chase(delta)
+		return
+	if mimic_state == 2:
+		_mimic_kill_frame(delta)
 		return
 	_horror_mic(delta)
 	if mimic_state != 0:
@@ -4938,6 +4996,212 @@ func _horror_show() -> void:
 	horror_fill.position.x = -0.2 + share * 0.2
 	(horror_fill.material_override as StandardMaterial3D).albedo_color = Color(0.4, 0.65, 1.0).lerp(Color(0.9, 0.15, 0.2), 1.0 - share)
 
+# ---------- FINAL BOSS: SPREAD (dev menu for now) ----------
+
+func _enter_boss() -> void:
+	_boss_build_once()
+	_boss_start()
+	_teleport(BOSS_AT + BOSS_SPAWN)
+
+func _boss_build_once() -> void:
+	if boss_built:
+		return
+	boss_built = true
+	_build_boss()
+
+func _boss_box(centre: Vector3, size: Vector3, tilt := 0.0, yaw := 0.0) -> void:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	var shown := _mesh(mesh, boss_mat, centre, boss_tree)
+	shown.rotation = Vector3(0, yaw, tilt)
+	var shape := BoxShape3D.new()
+	shape.size = size
+	var solid := CollisionShape3D.new()
+	solid.shape = shape
+	solid.position = centre
+	solid.rotation = Vector3(0, yaw, tilt)
+	boss_body.add_child(solid)
+
+func _build_boss() -> void:
+	var room := Node3D.new()
+	room.position = BOSS_AT
+	add_child(room)
+	build_root = room
+	_deck(-120.0, 120.0, -120.0, 120.0, [], Color(0.28, 0.56, 0.2), "grass")
+	for side in [-1.0, 1.0]:
+		_barrier(Vector3(side * 120.6, 40, 0), Vector3(1, 80, 242))
+		_barrier(Vector3(0, 40, side * 120.6), Vector3(242, 80, 1))
+	boss_mat = StandardMaterial3D.new()
+	boss_mat.albedo_color = Color(0.42, 0.28, 0.17)
+	boss_mat.roughness = 1.0
+	_textured(boss_mat, "bark", 0.15, true)
+	boss_tree = Node3D.new()
+	room.add_child(boss_tree)
+	boss_body = StaticBody3D.new()
+	boss_body.set_meta("boss", true)
+	boss_body.set_meta("surface", "wood")
+	boss_tree.add_child(boss_body)
+	# roots, a stepped trunk, a fork and long arms: blocky, like the one in the video
+	for k in 6:
+		var ang := k * TAU / 6.0 + 0.3
+		_boss_box(Vector3(cos(ang) * 8.0, 1.2, sin(ang) * 8.0), Vector3(16.0, 2.6, 3.6), 0.0, -ang)
+	for i in 8:
+		var width := 11.0 - i * 0.7
+		_boss_box(Vector3(sin(i * 1.3) * 0.8, 2.0 + i * 5.0 + 2.6, 0), Vector3(width, 5.2, width))
+	for i in 5:
+		_boss_box(Vector3(-4.0 - i * 3.2, 45.0 + i * 6.5, 0), Vector3(6.5 - i * 0.7, 7.0, 6.5 - i * 0.7))
+		_boss_box(Vector3(4.0 + i * 2.6, 45.0 + i * 5.5, 0.5), Vector3(6.0 - i * 0.6, 6.5, 6.0 - i * 0.6))
+	_boss_box(Vector3(-17.0, 31.0, 0), Vector3(24.0, 3.4, 3.4), 0.2)
+	_boss_box(Vector3(19.0, 36.0, 0), Vector3(28.0, 3.2, 3.2), -0.15)
+	_boss_box(Vector3(-30.0, 36.0, 1.0), Vector3(12.0, 2.6, 2.6), 0.45)
+	_boss_box(Vector3(34.0, 42.0, -1.0), Vector3(12.0, 2.6, 2.6), -0.5)
+	_boss_box(Vector3(0, 28.0, 9.0), Vector3(3.0, 3.0, 16.0), 0.0, 0.0)
+	# the gun lies on the floor near where you arrive
+	boss_gun = Node3D.new()
+	add_child(boss_gun)
+	var steel := _material(Color(0.12, 0.12, 0.14))
+	var orange := _glow(Color(1.0, 0.55, 0.1))
+	var gun_body := BoxMesh.new()
+	gun_body.size = Vector3(0.06, 0.09, 0.26)
+	_mesh(gun_body, steel, Vector3.ZERO, boss_gun)
+	var barrel := BoxMesh.new()
+	barrel.size = Vector3(0.03, 0.03, 0.18)
+	_mesh(barrel, steel, Vector3(0, 0.02, -0.21), boss_gun)
+	var grip := BoxMesh.new()
+	grip.size = Vector3(0.05, 0.12, 0.06)
+	_mesh(grip, steel, Vector3(0, -0.09, 0.08), boss_gun).rotation.x = 0.25
+	var tip := BoxMesh.new()
+	tip.size = Vector3(0.034, 0.034, 0.02)
+	_mesh(tip, orange, Vector3(0, 0.02, -0.31), boss_gun)
+	boss_muzzle = Node3D.new()
+	boss_muzzle.position = Vector3(0, 0.02, -0.33)
+	boss_gun.add_child(boss_muzzle)
+	boss_gun.global_position = BOSS_AT + Vector3(1.0, 0.1, BOSS_SPAWN.z - 3.0)
+	build_root = self
+
+func _boss_start() -> void:
+	boss_hp = BOSS_HP
+	boss_phase = 0
+	boss_dead_t = 0.0
+	boss_flash = 0.0
+	boss_held = -1
+	boss_fire = 0.0
+	boss_tree.position = Vector3.ZERO
+	boss_tree.rotation = Vector3.ZERO
+	boss_mat.albedo_color = Color(0.42, 0.28, 0.17)
+	boss_gun.global_position = BOSS_AT + Vector3(1.0, 0.1, BOSS_SPAWN.z - 3.0)
+	boss_gun.global_rotation = Vector3(0, 0.4, 0)
+	if _boss_ensure():
+		boss_note.text = ""
+	_sky()
+
+func _boss_ensure() -> bool:
+	if boss_hud == null:
+		if camera == null:
+			return false
+		boss_hud = Node3D.new()
+		boss_hud.position = Vector3(0, 0.3, -0.9)
+		boss_hud.visible = false
+		camera.add_child(boss_hud)
+		boss_label = _cam_text("SPREAD", Vector3(0, 0.04, 0), boss_hud, 0.0016)
+		boss_label.no_depth_test = true
+		boss_label.render_priority = 12
+		_hud_bar(Vector3(0, 0, 0), Vector2(0.62, 0.026), Color(0.0, 0.0, 0.0, 0.65), boss_hud)
+		boss_fill = _hud_bar(Vector3(0, 0, 0.001), Vector2(1.0, 0.018), Color(0.85, 0.15, 0.15), boss_hud)
+		_layers(boss_hud, 4)
+		boss_note = _cam_text("", Vector3(0, 0.05, -0.9), camera, 0.003)
+		boss_note.no_depth_test = true
+		boss_note.render_priority = 12
+		boss_note.modulate = Color(1.0, 0.85, 0.3)
+		_layers(boss_note, 4)
+	return true
+
+func _boss_shoot(hand: int) -> void:
+	var space := get_world_3d().direct_space_state
+	var start := boss_muzzle.global_position
+	var way := -boss_gun.global_basis.z.normalized()
+	var finish := start + way * 400.0
+	var hit := _ray(space, start, finish)
+	if not hit.is_empty():
+		finish = hit.position
+		if hit.collider.get_meta("boss", false) and boss_hp > 0:
+			boss_hp -= 1
+			boss_flash = 0.12
+	var length := start.distance_to(finish)
+	if length > 0.05:
+		var beam := BoxMesh.new()
+		beam.size = Vector3(0.012, 0.012, length)
+		var line := _mesh(beam, _glow(Color(1.0, 0.8, 0.3)), Vector3.ZERO, self)
+		line.global_transform = Transform3D(Basis.looking_at(finish - start, Vector3.UP), (start + finish) / 2.0)
+		get_tree().create_timer(0.06).timeout.connect(line.queue_free)
+	_play("click", start)
+	_buzz(hand, 0.5, 0.04)
+
+func _boss_frame(delta: float) -> void:
+	if boss_gun == null or not _boss_ensure():
+		return
+	var here := area == Area.BOSS
+	boss_hud.visible = here
+	if not here:
+		boss_held = -1
+		boss_note.text = ""
+		return
+	# pick the gun up with grip, drop it by letting go
+	for i in 2:
+		if not hands[i].visible:
+			if boss_held == i:
+				boss_held = -1
+			continue
+		if boss_held == -1 and grips[i] > 0.6 and hands[i].global_position.distance_to(boss_gun.global_position) < 0.35:
+			boss_held = i
+			_buzz(i, 0.4, 0.06)
+		elif boss_held == i and grips[i] < 0.4:
+			boss_held = -1
+	if boss_held >= 0:
+		var hand := hands[boss_held]
+		boss_gun.global_transform = Transform3D(hand.global_basis.orthonormalized(), hand.global_position + (-hand.global_basis.z) * 0.1)
+		var pulled := trigger[boss_held] > 0.6 and not mod_menu.visible and not set_menu.visible and boss_hp > 0
+		if pulled:
+			boss_fire -= delta
+			while boss_fire <= 0.0 and boss_hp > 0:
+				_boss_shoot(boss_held)
+				boss_fire += 0.2
+		else:
+			boss_fire = 0.0
+	else:
+		var floor_y := BOSS_AT.y + 0.06
+		var spot := boss_gun.global_position
+		if spot.y > floor_y:
+			spot.y = maxf(spot.y - 3.0 * delta, floor_y)
+			boss_gun.global_position = spot
+			var tilt := boss_gun.global_rotation
+			boss_gun.global_rotation = Vector3(lerp_angle(tilt.x, 0.0, 6.0 * delta), tilt.y, lerp_angle(tilt.z, 0.0, 6.0 * delta))
+	# the tree
+	boss_flash = maxf(boss_flash - delta, 0.0)
+	if boss_hp <= BOSS_HP / 2 and boss_phase == 0:
+		boss_phase = 1
+		boss_mat.albedo_color = Color(0.85, 0.05, 0.05)
+		boss_note.text = "SPREAD IS ANGRY"
+		horror_flash = 0.0
+		_sky()
+		_play("scream", camera.global_position)
+		get_tree().create_timer(2.5).timeout.connect(func(): if boss_hp > 0: boss_note.text = "")
+	boss_mat.emission_enabled = boss_flash > 0.0 or boss_phase > 0
+	boss_mat.emission = Color.WHITE if boss_flash > 0.0 else Color(0.9, 0.0, 0.0)
+	boss_mat.emission_energy_multiplier = 0.7 if boss_flash > 0.0 else 0.25
+	if boss_hp <= 0:
+		if boss_dead_t == 0.0:
+			boss_note.text = "SPREAD HAS FALLEN"
+			boss_mat.albedo_color = Color(0.05, 0.03, 0.03)
+			_play("scream", BOSS_AT)
+		boss_dead_t += delta
+		boss_tree.position.y = -minf(boss_dead_t, 10.0) * 7.0
+		boss_tree.rotation.z = sin(boss_dead_t * 30.0) * 0.01 * maxf(0.0, 4.0 - boss_dead_t)
+	var share := float(boss_hp) / float(BOSS_HP)
+	boss_fill.scale.x = maxf(share, 0.001) * 0.6
+	boss_fill.position.x = -0.3 + share * 0.3
+	boss_label.text = "SPREAD   %d / %d" % [boss_hp, BOSS_HP]
+
 func _horror_frame(delta: float) -> void:
 	if not _horror_ensure():
 		return
@@ -4956,6 +5220,9 @@ func _horror_frame(delta: float) -> void:
 	horror_flash_quad.visible = horror_flash > 0.0
 	if horror_flash > 0.0:
 		(horror_flash_quad.material_override as StandardMaterial3D).albedo_color = Color(1.0, 0.0, 0.0, horror_flash * 0.35)
+	if mimic_black:
+		horror_flash_quad.visible = true
+		(horror_flash_quad.material_override as StandardMaterial3D).albedo_color = Color(0.0, 0.0, 0.0, 0.9)
 	if horror_dead > 0.0:
 		horror_dead -= delta
 		if horror_dead <= 0.0:
@@ -5021,6 +5288,8 @@ func _wanted_track() -> String:
 		return "city"
 	if area == Area.SHORE:
 		return "forest"
+	if area == Area.BOSS:
+		return "boss"
 	if area == Area.CAVE or area == Area.SCHOOL or area == Area.SKYLANDS or area == Area.HORROR:
 		return ""
 	if in_round and _mode_now() != "CASUAL":
@@ -5445,7 +5714,7 @@ func _build_mod_menu() -> void:
 		["WINGS", [["WINGS", "wings"], ["WING COLOUR", "wingcolour"], ["WING TIP", "wingtip"], ["WING GLOW", "wingglow"]]],
 		["WORLD", [["GO FOREST", "forest"], ["GO MALL", "city"], ["GO PARK", "beach"], ["DEV ROOM", "room"], ["GO GAZEBO", "gazebo"], ["GO POOL", "pool"], ["GO SCHOOL", "school"], ["GO SKY", "sky"]]],
 		["PLAYERS", [["KICK GUN", "kick"], ["BAN GUN", "ban"], ["NO GUN", "nogun"], ["TAG ME", "tagme"], ["UNTAG ME", "untag"], ["ALL CATS", "cats"]]],
-		["FUN", [["RAINBOW", "rainbow"], ["BOTS +5", "bots"], ["CLEAR BOTS", "nobots"], ["FREEZE BOTS", "freeze"], ["CAMERA", "camera"], ["SETTINGS", "settings"]]]]
+		["FUN", [["RAINBOW", "rainbow"], ["BOTS +5", "bots"], ["CLEAR BOTS", "nobots"], ["FREEZE BOTS", "freeze"], ["CAMERA", "camera"], ["SETTINGS", "settings"], ["BOSS: SPREAD", "boss"]]]]
 	mod_tabs.clear()
 	for t in mod_data.size():
 		var bar := _hud_bar(Vector3(-0.37, 0.16 - t * 0.075, 0.002), Vector2(0.2, 0.06), Color(cyan.r, cyan.g, cyan.b, 0.12))
@@ -5920,6 +6189,9 @@ func _mod(what: String) -> void:
 		"kick", "ban": gun = what
 		"nogun": gun = ""
 		"room": _teleport(DEV_AT + Vector3(0, 0.75, 0))
+		"boss":
+			mod_menu.visible = false
+			_enter_boss()
 		"arms": arm_length = 2.6 if arm_length <= ARM_LENGTH else ARM_LENGTH
 		"jump": jump_boost = not jump_boost
 		"swimfast": swim_fast = not swim_fast
@@ -7056,7 +7328,7 @@ func _wing_mode_now() -> String:
 	var g := 0.0
 	var t := 0.0
 	for i in 2:
-		if hands[i].visible and i != cam_held:
+		if hands[i].visible and i != cam_held and i != boss_held:
 			g = maxf(g, grips[i])
 			t = maxf(t, trigger[i])
 	wing_g = g > (0.35 if wing_g else 0.6)
@@ -7983,6 +8255,7 @@ func _check_mods() -> void:
 	if mod_menu.visible:
 		_mod_frame(get_physics_process_delta_time())
 	_horror_frame(get_physics_process_delta_time())
+	_boss_frame(get_physics_process_delta_time())
 	if set_menu.visible and hands[0].visible:
 		var over := hands[0].global_position + Vector3(0, 0.42, 0)
 		var facing := camera.global_position - over
