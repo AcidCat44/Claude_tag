@@ -409,6 +409,7 @@ var mimic_state := 0
 var horror_built := false
 var mic_talk := 0.0
 var mic_level := 0.0
+var mic_state := ""
 var mimic_chase_clock := 0.0
 var mimic_goal := Vector3.ZERO
 var mimic_wait := 0.0
@@ -4520,11 +4521,13 @@ func _horror_mic(delta: float) -> void:
 		if count > 0:
 			for frame in mic_capture.get_buffer(count):
 				level = maxf(level, absf((frame.x + frame.y) * 1.5))
-	if level > 0.12:
+			level = minf(level * 2.0, 1.0)
+	mic_state = "NO MIC" if mic_capture == null else ("HEARD YOU" if level > 0.06 else "LISTENING")
+	if level > 0.06:
 		mic_talk += delta
 	else:
 		mic_talk = maxf(mic_talk - delta * 2.0, 0.0)
-	if mic_talk >= 0.5:
+	if mic_talk >= 0.3:
 		mic_talk = 0.0
 		_mimic_reveal()
 
@@ -4705,6 +4708,8 @@ func _horror_show() -> void:
 		var paint: StandardMaterial3D = horror_hearts[i].get_meta("paint")
 		paint.albedo_color = Color(1.0, 0.15, 0.2) if i < hearts else Color(0.25, 0.25, 0.3, 0.6)
 	var words := "SANITY %d%%" % sanity
+	if mimic != null and mimic_state == 0 and mic_state != "":
+		words += "\nMIC: " + mic_state
 	if horror_text.text != words:
 		horror_text.text = words
 	var share := sanity / 100.0
