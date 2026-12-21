@@ -952,10 +952,10 @@ func run() -> void:
 	game._disaster_at("meteor", game.player.global_position)
 	await ticks(130)
 	expect(game.player_hp < 100.0 and game.disasters.is_empty(), "a meteor landing on you hurts (%d)" % game.player_hp)
-	var before: float = game.player_hp
+	var hp_before: float = game.player_hp
 	game._disaster_at("bolt", game.player.global_position)
 	await ticks(90)
-	expect(game.player_hp < before, "lightning hurts")
+	expect(game.player_hp < hp_before, "lightning hurts")
 	game._disaster_at("twister", game.BOSS_AT + Vector3(0, 0, 40))
 	game._disaster_at("quake", Vector3.ZERO)
 	await ticks(5)
