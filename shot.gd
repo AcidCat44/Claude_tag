@@ -180,6 +180,11 @@ func run() -> void:
 	for i in 10:
 		await process_frame
 	root.get_texture().get_image().save_png("res://shots/horror_forest.png")
+	camera.position = game.HORROR_AT + Vector3(0, 70, 150)
+	camera.look_at(game.HORROR_AT + Vector3(0, 0, -40))
+	for i in 10:
+		await process_frame
+	root.get_texture().get_image().save_png("res://shots/horror_hills.png")
 	camera.position = game.HORROR_AT + Vector3(0, 1.6, -488)
 	camera.look_at(game.HORROR_AT + Vector3(0, 2.4, -499))
 	for i in 10:

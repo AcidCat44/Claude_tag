@@ -841,6 +841,12 @@ func run() -> void:
 	game._press("menu_horror", null)
 	await ticks(10)
 	expect(game.area == game.Area.HORROR and game.hearts == 3 and game.sanity == 100 and game.horror_hud.visible, "the main menu starts horror mode with 3 hearts and full sanity")
+	var tallest := 0.0
+	for gx in range(-240, 241, 20):
+		for gz in range(-240, 241, 20):
+			tallest = maxf(tallest, game._hill(gx, gz))
+	expect(tallest > 6.0 and game._hill(0, 10) == 0.0, "the forest has hills (up to %.1f m) and flat ground at the start" % tallest)
+	expect(game.horror_built and game.player.global_position.y < game.HORROR_AT.y + 2.0, "you stand on the ground")
 	game.horror_zones = [
 		{"key": "HEAL", "centre": game.HORROR_AT + Vector3(-8, 0, -6)},
 		{"key": "HURT", "centre": game.HORROR_AT + Vector3(0, 0, -6)},

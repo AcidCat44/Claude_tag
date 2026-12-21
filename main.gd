@@ -410,6 +410,7 @@ var horror_built := false
 var mic_talk := 0.0
 var mic_level := 0.0
 var mic_state := ""
+var horror_noise: FastNoiseLite
 var mimic_gaze := 0.0
 var mimic_chase_clock := 0.0
 var mimic_goal := Vector3.ZERO
@@ -3194,7 +3195,7 @@ func _water_level(p: Vector3) -> float:
 
 func _in_bounds(p: Vector3) -> bool:
 	if p.z > 700.0:
-		return absf(p.x) < HORROR_HALF and absf(p.z - HORROR_AT.z) < HORROR_HALF and p.y > -1.0 and p.y < 40.0
+		return absf(p.x) < HORROR_HALF and absf(p.z - HORROR_AT.z) < HORROR_HALF and p.y > -5.0 and p.y < 80.0
 	if p.z < -300.0:
 		return absf(p.x) < 200.0 and absf(p.z - SKYLANDS_AT.z) < 200.0 and p.y > -90.0 and p.y < 130.0
 	if p.x < -300.0:
@@ -4227,7 +4228,7 @@ func _gore_burst(at: Vector3) -> void:
 	pool.top_radius = 1.0
 	pool.bottom_radius = 1.0
 	pool.height = 0.004
-	gore_pool = _mesh(pool, _material(Color(0.35, 0.0, 0.03)), Vector3(at.x, 0.006, at.z), gore_root)
+	gore_pool = _mesh(pool, _material(Color(0.35, 0.0, 0.03)), Vector3(at.x, _horror_ground(at) + 0.006, at.z), gore_root)
 	gore_pool.scale = Vector3(0.1, 1.0, 0.1)
 	gore_pool_t = 0.0
 	_gore_screen_splat()
@@ -4298,8 +4299,8 @@ func _gore_frame(delta: float) -> void:
 		node.rotation += (piece.spin as Vector3) * delta
 		# the room has walls, and they get splattered
 		for axis in [0, 2]:
-			var lo: float = (HORROR_AT.x if axis == 0 else HORROR_AT.z) - 499.3
-			var hi: float = lo + 998.6
+			var lo: float = (HORROR_AT.x if axis == 0 else HORROR_AT.z) - 249.3
+			var hi: float = lo + 498.6
 			if node.position[axis] < lo or node.position[axis] > hi:
 				var past_low: bool = node.position[axis] < lo
 				node.position[axis] = clampf(node.position[axis], lo, hi)
@@ -4310,20 +4311,21 @@ func _gore_frame(delta: float) -> void:
 			node.position.y = 40.0
 			vel.y = -absf(vel.y) * 0.2
 		var radius: float = piece.r
-		if node.position.y < radius:
-			node.position.y = radius
+		var ground := _horror_ground(node.position)
+		if node.position.y < ground + radius:
+			node.position.y = ground + radius
 			if absf(vel.y) > 1.2:
 				vel.y = -vel.y * 0.3
 				vel.x *= 0.7
 				vel.z *= 0.7
 				piece.spin = (piece.spin as Vector3) * 0.6
 				if not piece.drop and randf() < 0.6:
-					_splat(Vector3(node.position.x, 0.008, node.position.z), Vector3.ZERO, randf_range(0.15, 0.4))
+					_splat(Vector3(node.position.x, ground + 0.008, node.position.z), Vector3.ZERO, randf_range(0.15, 0.4))
 			else:
 				piece.rest = true
 				vel = Vector3.ZERO
 				if not piece.drop or randf() < 0.5:
-					_splat(Vector3(node.position.x, 0.008, node.position.z), Vector3.ZERO, randf_range(0.06, 0.16) if piece.drop else randf_range(0.2, 0.5))
+					_splat(Vector3(node.position.x, ground + 0.008, node.position.z), Vector3.ZERO, randf_range(0.06, 0.16) if piece.drop else randf_range(0.2, 0.5))
 		piece.vel = vel
 
 
@@ -4332,7 +4334,7 @@ func _gore_frame(delta: float) -> void:
 # A plain daytime forest with a HEAL pad, a HURT pad and a SANITY pad, and the mimic.
 # Hearts: 3. Sanity: starts at 100% and falls by 1% every 2 minutes.
 
-const HORROR_HALF := 499.4
+const HORROR_HALF := 249.4
 
 # The forest is built the first time you enter it: it is big.
 func _horror_build_once() -> void:
@@ -4341,39 +4343,113 @@ func _horror_build_once() -> void:
 	horror_built = true
 	_build_horror()
 
+# the height of the ground at a spot of the forest (x, z measured from its centre)
+func _hill(x: float, z: float) -> float:
+	if horror_noise == null:
+		horror_noise = FastNoiseLite.new()
+		horror_noise.seed = 4242
+		horror_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+		horror_noise.frequency = 0.007
+		horror_noise.fractal_octaves = 3
+	var h: float = horror_noise.get_noise_2d(x, z) * 13.0 + 9.0
+	h += horror_noise.get_noise_2d(x * 4.0 + 100.0, z * 4.0) * 1.2
+	h = maxf(h, 0.0)
+	# flat ground where you start and at the sign
+	var near_start := smoothstep(18.0, 50.0, Vector2(x, z).distance_to(Vector2(0, 10)))
+	var near_sign := smoothstep(14.0, 36.0, Vector2(x, z).distance_to(Vector2(0, -246)))
+	return h * minf(near_start, near_sign)
+
+func _horror_ground(p: Vector3) -> float:
+	return HORROR_AT.y + _hill(p.x - HORROR_AT.x, p.z - HORROR_AT.z)
+
 func _build_horror() -> void:
 	var room := Node3D.new()
 	room.position = HORROR_AT
 	add_child(room)
 	build_root = room
-	_deck(-500.0, 500.0, -500.0, 500.0, [], Color(0.3, 0.55, 0.22), "grass")
+	_horror_terrain(room)
 	for side in [-1.0, 1.0]:
-		_barrier(Vector3(side * 500.6, 20, 0), Vector3(1, 40, 1002))
-		_barrier(Vector3(0, 20, side * 500.6), Vector3(1002, 40, 1))
+		_barrier(Vector3(side * 250.6, 40, 0), Vector3(1, 100, 502))
+		_barrier(Vector3(0, 40, side * 250.6), Vector3(502, 100, 1))
 	# the white sign at the far edge of the forest
-	_panel(room, Vector3(0, 2.4, -499.0), Vector3(7.0, 3.4, 0.12), Color(1.0, 1.0, 1.0))
-	_panel(room, Vector3(-3.0, 0.7, -499.0), Vector3(0.14, 1.4, 0.14), Color(0.35, 0.27, 0.2))
-	_panel(room, Vector3(3.0, 0.7, -499.0), Vector3(0.14, 1.4, 0.14), Color(0.35, 0.27, 0.2))
-	var writing := _cam_text("ТЫ НЕ ДОЛЖЕН БЫТЬ ЗДЕСЬ\nОН СЛЫШИТ КАЖДОЕ СЛОВО\nНЕ ОСКОРБЛЯЙ ЕГО", Vector3(0, 2.4, -498.92), room, 0.013)
+	_panel(room, Vector3(0, 2.4, -246.0), Vector3(7.0, 3.4, 0.12), Color(1.0, 1.0, 1.0))
+	_panel(room, Vector3(-3.0, 0.7, -246.0), Vector3(0.14, 1.4, 0.14), Color(0.35, 0.27, 0.2))
+	_panel(room, Vector3(3.0, 0.7, -246.0), Vector3(0.14, 1.4, 0.14), Color(0.35, 0.27, 0.2))
+	var writing := _cam_text("ТЫ НЕ ДОЛЖЕН БЫТЬ ЗДЕСЬ\nОН СЛЫШИТ КАЖДОЕ СЛОВО\nНЕ ОСКОРБЛЯЙ ЕГО", Vector3(0, 2.4, -245.92), room, 0.013)
 	writing.modulate = Color(0.05, 0.05, 0.05)
 	writing.outline_modulate = Color(0.05, 0.05, 0.05)
 	_horror_trees(room)
+	_horror_plants(room)
 	horror_zones.clear()
 	build_root = self
 	_build_mimic()
 
-# thousands of trees: drawn in chunks of 100 m with MultiMesh, and one solid body per chunk
+# rolling hills: one mesh, with a solid copy to walk on
+func _horror_terrain(room: Node3D) -> void:
+	var cell := 4.0
+	var count := 125
+	var heights: Array = []
+	for iz in count + 1:
+		var row := PackedFloat32Array()
+		for ix in count + 1:
+			row.append(_hill(-250.0 + ix * cell, -250.0 + iz * cell))
+		heights.append(row)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var corners := [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]
+	for iz in count:
+		for ix in count:
+			for c in corners:
+				var gx: int = ix + c[0]
+				var gz: int = iz + c[1]
+				var h: float = heights[gz][gx]
+				var left: float = heights[gz][maxi(gx - 1, 0)]
+				var right: float = heights[gz][mini(gx + 1, count)]
+				var back: float = heights[maxi(gz - 1, 0)][gx]
+				var front: float = heights[mini(gz + 1, count)][gx]
+				var normal := Vector3(left - right, 2.0 * cell, back - front).normalized()
+				var steep := 1.0 - normal.y
+				var paint := Color(0.24, 0.5, 0.17).lerp(Color(0.46, 0.68, 0.26), clampf(h / 18.0, 0.0, 1.0))
+				paint = paint.lerp(Color(0.45, 0.35, 0.24), clampf((steep - 0.12) * 6.0, 0.0, 0.85))
+				paint = paint.darkened(0.12 * sin(gx * 1.7) * sin(gz * 1.3))
+				st.set_color(paint)
+				st.set_normal(normal)
+				st.set_uv(Vector2(gx, gz))
+				st.add_vertex(Vector3(-250.0 + gx * cell, h, -250.0 + gz * cell))
+	var mesh := st.commit()
+	var look := StandardMaterial3D.new()
+	_textured(look, "grass", 0.12, true)
+	look.vertex_color_use_as_albedo = true
+	look.roughness = 1.0
+	var ground := StaticBody3D.new()
+	ground.set_meta("surface", "grass")
+	var shape := CollisionShape3D.new()
+	shape.shape = mesh.create_trimesh_shape()
+	ground.add_child(shape)
+	var skin_mesh := MeshInstance3D.new()
+	skin_mesh.mesh = mesh
+	skin_mesh.material_override = look
+	ground.add_child(skin_mesh)
+	room.add_child(ground)
+
+# thousands of trees: drawn in chunks with MultiMesh, and one solid body per chunk
 func _horror_trees(room: Node3D) -> void:
 	var random := RandomNumberGenerator.new()
 	random.seed = 777
 	var cells := {}
-	for i in 4000:
-		var spot := Vector2(random.randf_range(-492.0, 492.0), random.randf_range(-492.0, 492.0))
+	for i in 1800:
+		var spot := Vector2(random.randf_range(-244.0, 244.0), random.randf_range(-244.0, 244.0))
+		if i >= 1500:
+			# a thick edge to the forest, so the world seems to carry on
+			var side := random.randi_range(0, 3)
+			var along := random.randf_range(-244.0, 244.0)
+			var depth := random.randf_range(2.0, 8.0)
+			spot = [Vector2(along, -250.0 + depth), Vector2(along, 250.0 - depth), Vector2(-250.0 + depth, along), Vector2(250.0 - depth, along)][side]
 		var radius := random.randf_range(0.3, 0.6)
 		var height := random.randf_range(5.0, 8.0)
-		if spot.distance_to(Vector2(0, 10)) < 18.0 or (absf(spot.x) < 9.0 and spot.y < -478.0):
+		if spot.distance_to(Vector2(0, 10)) < 18.0 or (absf(spot.x) < 9.0 and spot.y < -228.0):
 			continue
-		var key := Vector2i(floori((spot.x + 500.0) / 100.0), floori((spot.y + 500.0) / 100.0))
+		var key := Vector2i(floori((spot.x + 250.0) / 100.0), floori((spot.y + 250.0) / 100.0))
 		if not cells.has(key):
 			cells[key] = []
 		cells[key].append([spot, radius, height])
@@ -4408,17 +4484,18 @@ func _horror_trees(room: Node3D) -> void:
 			var at: Vector2 = tree[0]
 			var r: float = tree[1]
 			var h: float = tree[2]
-			trunks_multi.set_instance_transform(n, Transform3D(Basis.from_scale(Vector3(r * 2.0, h, r * 2.0)), Vector3(at.x, h / 2.0, at.y)))
+			var base := _hill(at.x, at.y) - 0.3
+			trunks_multi.set_instance_transform(n, Transform3D(Basis.from_scale(Vector3(r * 2.0, h, r * 2.0)), Vector3(at.x, base + h / 2.0, at.y)))
 			for k in 2:
 				var s := random.randf_range(1.5, 2.2)
-				var lift := h - 0.3 + k * 0.9
+				var lift := base + h - 0.3 + k * 0.9
 				leaves_multi.set_instance_transform(n * 2 + k, Transform3D(Basis.from_scale(Vector3(s, s * 0.9, s)), Vector3(at.x + random.randf_range(-0.6, 0.6), lift, at.y + random.randf_range(-0.6, 0.6))))
 			var shape := CylinderShape3D.new()
 			shape.radius = r
 			shape.height = h
 			var collision := CollisionShape3D.new()
 			collision.shape = shape
-			collision.position = Vector3(at.x, h / 2.0, at.y)
+			collision.position = Vector3(at.x, base + h / 2.0, at.y)
 			body.add_child(collision)
 		for pair in [[trunks_multi, bark], [leaves_multi, leaves]]:
 			var node := MultiMeshInstance3D.new()
@@ -4427,6 +4504,134 @@ func _horror_trees(room: Node3D) -> void:
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			node.visibility_range_end = 300.0
 			room.add_child(node)
+
+# grass, flowers, bushes and rocks
+func _horror_plants(room: Node3D) -> void:
+	var random := RandomNumberGenerator.new()
+	random.seed = 99
+	# a tuft of blades, crossed
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in 7:
+		var turn := k * 0.9
+		var lean := Vector3(sin(turn), 0.0, cos(turn))
+		var side := Vector3(cos(turn), 0.0, -sin(turn)) * 0.035
+		var tall := 0.35 + 0.08 * (k % 3)
+		var base := lean * 0.06
+		var tip := base + lean * 0.08 + Vector3(0, tall, 0)
+		st.set_normal(Vector3.UP)
+		st.set_color(Color(0.15, 0.33, 0.1))
+		st.add_vertex(base - side)
+		st.set_color(Color(0.15, 0.33, 0.1))
+		st.add_vertex(base + side)
+		st.set_color(Color(0.55, 0.78, 0.3))
+		st.add_vertex(tip)
+	var tuft := st.commit()
+	var grass_look := StandardMaterial3D.new()
+	grass_look.vertex_color_use_as_albedo = true
+	grass_look.cull_mode = BaseMaterial3D.CULL_DISABLED
+	grass_look.roughness = 1.0
+	var chunks := {}
+	for i in 14000:
+		var spot := Vector2(random.randf_range(-248.0, 248.0), random.randf_range(-248.0, 248.0))
+		var key := Vector2i(floori((spot.x + 250.0) / 50.0), floori((spot.y + 250.0) / 50.0))
+		if not chunks.has(key):
+			chunks[key] = []
+		chunks[key].append(spot)
+	for key in chunks.keys():
+		var spots: Array = chunks[key]
+		var multi := MultiMesh.new()
+		multi.transform_format = MultiMesh.TRANSFORM_3D
+		multi.mesh = tuft
+		multi.instance_count = spots.size()
+		for n in spots.size():
+			var at: Vector2 = spots[n]
+			var scale_by := random.randf_range(0.8, 1.7)
+			var basis := Basis(Vector3.UP, random.randf_range(0.0, TAU)).scaled(Vector3(scale_by, scale_by, scale_by))
+			multi.set_instance_transform(n, Transform3D(basis, Vector3(at.x, _hill(at.x, at.y), at.y)))
+		var node := MultiMeshInstance3D.new()
+		node.multimesh = multi
+		node.material_override = grass_look
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.visibility_range_end = 70.0
+		room.add_child(node)
+	# flowers
+	var bloom := SphereMesh.new()
+	bloom.radius = 0.07
+	bloom.height = 0.14
+	bloom.radial_segments = 6
+	bloom.rings = 3
+	var bloom_look := StandardMaterial3D.new()
+	bloom_look.vertex_color_use_as_albedo = true
+	var petals := [Color(1.0, 1.0, 1.0), Color(1.0, 0.85, 0.2), Color(0.95, 0.4, 0.6), Color(0.6, 0.4, 0.95), Color(1.0, 0.5, 0.2)]
+	var flowers := MultiMesh.new()
+	flowers.transform_format = MultiMesh.TRANSFORM_3D
+	flowers.use_colors = true
+	flowers.mesh = bloom
+	flowers.instance_count = 700
+	for n in 700:
+		var at := Vector2(random.randf_range(-245.0, 245.0), random.randf_range(-245.0, 245.0))
+		flowers.set_instance_transform(n, Transform3D(Basis.IDENTITY, Vector3(at.x, _hill(at.x, at.y) + 0.38, at.y)))
+		flowers.set_instance_color(n, petals[random.randi_range(0, petals.size() - 1)])
+	var flower_node := MultiMeshInstance3D.new()
+	flower_node.multimesh = flowers
+	flower_node.material_override = bloom_look
+	flower_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	flower_node.visibility_range_end = 90.0
+	room.add_child(flower_node)
+	# bushes
+	var shrub := SphereMesh.new()
+	shrub.radius = 1.0
+	shrub.height = 2.0
+	shrub.radial_segments = 8
+	shrub.rings = 4
+	var bushes := MultiMesh.new()
+	bushes.transform_format = MultiMesh.TRANSFORM_3D
+	bushes.mesh = shrub
+	bushes.instance_count = 260
+	for n in 260:
+		var at := Vector2(random.randf_range(-245.0, 245.0), random.randf_range(-245.0, 245.0))
+		if at.distance_to(Vector2(0, 10)) < 12.0:
+			at += Vector2(40, 0)
+		var s := random.randf_range(0.6, 1.3)
+		bushes.set_instance_transform(n, Transform3D(Basis.from_scale(Vector3(s * 1.2, s * 0.8, s * 1.2)), Vector3(at.x, _hill(at.x, at.y) + 0.2, at.y)))
+	var bush_node := MultiMeshInstance3D.new()
+	bush_node.multimesh = bushes
+	bush_node.material_override = _material(Color(0.14, 0.42, 0.14), "leaves", 0.9)
+	bush_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	bush_node.visibility_range_end = 200.0
+	room.add_child(bush_node)
+	# rocks, solid, to climb on
+	var rock_mesh := SphereMesh.new()
+	rock_mesh.radius = 1.0
+	rock_mesh.height = 2.0
+	rock_mesh.radial_segments = 8
+	rock_mesh.rings = 4
+	var rocks := MultiMesh.new()
+	rocks.transform_format = MultiMesh.TRANSFORM_3D
+	rocks.mesh = rock_mesh
+	rocks.instance_count = 110
+	var rock_body := StaticBody3D.new()
+	rock_body.set_meta("surface", "rock")
+	room.add_child(rock_body)
+	for n in 110:
+		var at := Vector2(random.randf_range(-245.0, 245.0), random.randf_range(-245.0, 245.0))
+		if at.distance_to(Vector2(0, 10)) < 14.0:
+			at += Vector2(0, -40)
+		var s := random.randf_range(0.5, 2.0)
+		var centre := Vector3(at.x, _hill(at.x, at.y) + s * 0.1, at.y)
+		rocks.set_instance_transform(n, Transform3D(Basis(Vector3.UP, random.randf_range(0.0, TAU)).scaled(Vector3(s * 1.3, s * 0.8, s)), centre))
+		var ball := SphereShape3D.new()
+		ball.radius = s * 0.8
+		var hit := CollisionShape3D.new()
+		hit.shape = ball
+		hit.position = centre
+		rock_body.add_child(hit)
+	var rock_node := MultiMeshInstance3D.new()
+	rock_node.multimesh = rocks
+	rock_node.material_override = _material(Color(0.5, 0.5, 0.52), "rock", 0.5)
+	rock_node.visibility_range_end = 250.0
+	room.add_child(rock_node)
 
 # ---------- the mimic: looks like a player until you insult it ----------
 
@@ -4476,6 +4681,9 @@ func _build_mimic() -> void:
 	mimic_true.scale = Vector3.ONE * 1.2
 	_mimic_reset()
 
+func _mimic_ground() -> void:
+	mimic.global_position.y = _horror_ground(mimic.global_position)
+
 func _mimic_reset() -> void:
 	if mimic == null:
 		return
@@ -4492,6 +4700,7 @@ func _mimic_reset() -> void:
 	mimic.position = HORROR_AT + Vector3(random.randf_range(-90, 90), 0, random.randf_range(-90, 20))
 	mimic_goal = mimic.position
 	mimic_wait = random.randf_range(1.0, 3.0)
+	_mimic_ground()
 
 # the words: anything that sounds like it wakes it up
 func _horror_say(words: String) -> void:
@@ -4543,6 +4752,7 @@ func _mimic_reveal() -> void:
 	var turn := randf_range(-0.9, 0.9)
 	var bearing := ahead.rotated(Vector3.UP, turn)
 	mimic.global_position = Vector3(eye.x, HORROR_AT.y, eye.z) + bearing * 25.0
+	_mimic_ground()
 	mimic_cat.visible = false
 	mimic_true.visible = true
 	mimic_true.rotation.x = 0.3
@@ -4574,6 +4784,7 @@ func _mimic_chase(delta: float) -> void:
 	if beat < 0.14:
 		var step := minf(28.0 * delta, maxf(gap - 0.5, 0.0))
 		mimic.global_position += flat.normalized() * step
+		_mimic_ground()
 	if fmod(mimic_chase_clock, 0.3) < delta:
 		mimic_true.rotation.z = randf_range(-0.12, 0.12)
 		mimic_true.rotation.x = randf_range(0.15, 0.4)
@@ -4615,6 +4826,7 @@ func _mimic_frame(delta: float) -> void:
 		else:
 			mimic.rotation.y = lerp_angle(mimic.rotation.y, atan2(to_goal.x, to_goal.z), minf(delta * 4.0, 1.0))
 			mimic.global_position += to_goal.normalized() * 1.6 * delta
+			_mimic_ground()
 			mimic_cat.position.y = absf(sin(Time.get_ticks_msec() / 130.0)) * 0.03
 	# seeing it costs 60% of your sanity
 	var seen := false
