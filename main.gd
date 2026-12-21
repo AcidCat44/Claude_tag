@@ -4463,8 +4463,10 @@ func _horror_say(words: String) -> void:
 	var low := words.to_lower()
 	if area != Area.HORROR or mimic == null or mimic_state != 0 or horror_dead > 0.0:
 		return
-	if low.contains("suka") or low.contains("сука"):
-		_mimic_reveal()
+	for word in ["suka", "sooka", "sookah", "sukah", "sukka", "сука"]:
+		if low.contains(word):
+			_mimic_reveal()
+			return
 
 func _mimic_reveal() -> void:
 	mimic_state = 1
