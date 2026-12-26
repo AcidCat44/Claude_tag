@@ -237,7 +237,7 @@ func run() -> void:
 			await ticks(1)
 		expect(game._in_bounds(game.camera.global_position), "cannot escape going %s" % push)
 
-	expect(game.ITEMS.size() == 22, "22 cosmetics")
+	expect(game.ITEMS.size() == 23, "23 cosmetics")
 	game.last_daily = ""
 	game.coins = 0
 	game._daily()
