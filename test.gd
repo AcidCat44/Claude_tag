@@ -142,7 +142,7 @@ func run() -> void:
 			b.node.visible = true
 		game.cam_node.visible = game.cam_node.is_ancestor_of(b.node)
 		game.set_menu.visible = game.set_menu.is_ancestor_of(b.node)
-		if b.value is String and b.value == "ADMIN":
+		if b.value is String and (b.value == "ADMIN" or b.value == "PETS"):
 			b.node.visible = true       # only shown to developers, who we are not pretending to be
 		game.hands[1].global_position = b.node.global_position
 		game.hands[1].visible = true
@@ -990,6 +990,7 @@ func run() -> void:
 	expect(game.player_hp == 100.0 and game.boss_dead_p <= 0.0, "and you come back with full health")
 	game.disaster_clock = 9999.0
 	game.heart_clock = 9999.0
+	game._boss_clear()
 	game.player_hp = 30.0
 	game._boss_heart_at(game.player.global_position + Vector3(0, 1.0, 0))
 	await ticks(5)
