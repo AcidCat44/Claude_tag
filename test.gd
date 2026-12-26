@@ -960,6 +960,20 @@ func run() -> void:
 	game._disaster_at("quake", Vector3.ZERO)
 	await ticks(5)
 	expect(game.disasters.size() == 2, "a tornado and an earthquake are running")
+	# mini me: a developer cosmetic that follows you and reacts
+	game.worn = ["MINI ME"]
+	await ticks(10)
+	expect(game.mini != null and game.mini.visible, "mini me appears when you wear him")
+	expect(game.mini_talk != null, "and he can talk")
+	game._mini_react("pat")
+	expect(game.mini_talk.text != "", "patting him makes him react")
+	game.mini_state = 2
+	await ticks(5)
+	expect(game.mini.global_position.y > game.player.global_position.y + 0.4, "on your shoulder he rides up high")
+	game.mini_state = 0
+	game.worn = []
+	await ticks(5)
+	expect(not game.mini.visible, "take him off and he goes away")
 	game._boss_clear()
 	game.player_hp = 1.0
 	game._boss_hurt(5.0)

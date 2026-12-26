@@ -60,15 +60,15 @@ const REPO := "AcidCat44/Claude_tag"
 const DEFAULT_SERVER := "wss://claude-tag-server.onrender.com"
 const TURNS := ["SNAP", "SMOOTH", "OFF"]
 const ITEMS := ["TOP HAT", "PARTY HAT", "CROWN", "WIZARD HAT", "PROPELLER CAP", "HALO", "GLASSES", "SUNGLASSES", "EYE PATCH", "SNORKEL", "BOW TIE", "SCARF", "HEADPHONES", "FLOWER", "CAPE", "BACKPACK",
-	"BOXING GLOVES", "GOLD PAWS", "STAR SPARKS", "ICE MITTS", "SLIME PAWS", "FLAME PAWS"]
+	"BOXING GLOVES", "GOLD PAWS", "STAR SPARKS", "ICE MITTS", "SLIME PAWS", "FLAME PAWS", "MINI ME"]
 const HANDGEAR := ["BOXING GLOVES", "GOLD PAWS", "STAR SPARKS", "ICE MITTS", "SLIME PAWS", "FLAME PAWS"]
 const PRICES := {"TOP HAT": 30, "PARTY HAT": 15, "CROWN": 60, "WIZARD HAT": 40, "PROPELLER CAP": 25, "HALO": 50, "GLASSES": 15,
 	"SUNGLASSES": 20, "EYE PATCH": 10, "SNORKEL": 25, "BOW TIE": 15, "SCARF": 20, "HEADPHONES": 35, "FLOWER": 10, "CAPE": 45, "BACKPACK": 30,
-	"BOXING GLOVES": 40, "GOLD PAWS": 80, "STAR SPARKS": 60, "ICE MITTS": 35, "SLIME PAWS": 30, "FLAME PAWS": 70}
+	"BOXING GLOVES": 40, "GOLD PAWS": 80, "STAR SPARKS": 60, "ICE MITTS": 35, "SLIME PAWS": 30, "FLAME PAWS": 70, "MINI ME": 0}
 const CATEGORIES := [["HATS", ["TOP HAT", "PARTY HAT", "CROWN", "WIZARD HAT", "PROPELLER CAP", "HALO"]],
 	["FACE", ["GLASSES", "SUNGLASSES", "EYE PATCH", "SNORKEL"]],
 	["NECK", ["BOW TIE", "SCARF", "HEADPHONES", "FLOWER"]],
-	["BACK", ["CAPE", "BACKPACK", "ADMIN"]],
+	["BACK", ["CAPE", "BACKPACK", "ADMIN", "MINI ME"]],
 	["HANDS", ["BOXING GLOVES", "GOLD PAWS", "STAR SPARKS", "ICE MITTS", "SLIME PAWS", "FLAME PAWS"]]]
 const HATS := ["TOP HAT", "PARTY HAT", "CROWN", "WIZARD HAT", "PROPELLER CAP", "HALO"]
 const EYEWEAR := ["GLASSES", "SUNGLASSES", "EYE PATCH", "SNORKEL"]
@@ -442,6 +442,16 @@ var hp_clock := 0.0
 var disaster_clock := 6.0
 var disasters: Array = []
 var boss_hearts: Array = []
+var mini: Node3D
+var mini_talk: Label3D
+var mini_state := 0
+var mini_held := -1
+var mini_side := 1.0
+var mini_say_t := 0.0
+var mini_idle_t := 10.0
+var mini_cool := 0.0
+var mini_last_vy := 0.0
+var mini_hand_last: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var heart_clock := 8.0
 var mimic_chase_clock := 0.0
 var mimic_goal := Vector3.ZERO
@@ -577,6 +587,8 @@ func _whitelist() -> void:
 	developer = player_code.to_upper() in developer_codes
 	if developer and not "ADMIN" in owned:
 		owned.append("ADMIN")
+	if developer and not "MINI ME" in owned:
+		owned.append("MINI ME")
 
 # 100 free coins once a day: the only way to earn them
 func _daily() -> void:
@@ -633,6 +645,8 @@ func _apply_settings() -> void:
 	if not developer:
 		owned.erase("ADMIN")
 		worn.erase("ADMIN")
+		owned.erase("MINI ME")
+		worn.erase("MINI ME")
 	elif not "ADMIN" in owned:
 		owned.append("ADMIN")
 	skin.albedo_color = INFECTED if player_it else _my_colour()
@@ -1925,6 +1939,7 @@ func _stand_refresh() -> void:
 	var items: Array = CATEGORIES[stand_tab][1].duplicate()
 	if not developer:
 		items.erase("ADMIN")
+		items.erase("MINI ME")
 	for k in stand_cells.size():
 		var cell: Dictionary = stand_cells[k]
 		var shown := k < items.size()
@@ -3416,7 +3431,7 @@ func _dress(cat: Node3D, items: Array) -> void:
 	gear.name = "Gear"
 	cat.add_child(gear)
 	for title in items:
-		if (title in ITEMS and not title in HANDGEAR) or title == "ADMIN":
+		if (title in ITEMS and not title in HANDGEAR and title != "MINI ME") or title == "ADMIN":
 			gear.add_child(_item(title))
 	for side in ["PawL", "PawR"]:
 		var paw := cat.get_node_or_null(side)
@@ -4786,6 +4801,7 @@ func _horror_mic(delta: float) -> void:
 
 func _mimic_reveal() -> void:
 	mimic_state = 1
+	_mini_react("alarm")
 	var eye := camera.global_position
 	var ahead := -camera.global_basis.z
 	ahead.y = 0.0
@@ -5173,6 +5189,7 @@ func _boss_hurt(amount: float, burst := true) -> void:
 	if boss_dead_p > 0.0 or boss_hp <= 0:
 		return
 	player_hp -= amount
+	_mini_react("ouch")
 	hp_clock = 0.0
 	if burst:
 		horror_flash = maxf(horror_flash, 0.5)
@@ -5471,6 +5488,129 @@ func _boss_frame(delta: float) -> void:
 	boss_hp_fill.position.x = -0.2 + mine * 0.2
 	(boss_hp_fill.material_override as StandardMaterial3D).albedo_color = Color(0.9, 0.2, 0.2).lerp(Color(0.3, 0.9, 0.4), mine)
 	_put(boss_hp_label, "HEALTH %d" % ceili(player_hp))
+
+# ---------- MINI ME: a little copy of you that reacts (developer cosmetic) ----------
+
+const MINI_IDLE := ["hi!", "*yawn*", "zzz", "*sniff*", "hehe", "boop", "what's up?", "*wags*"]
+const MINI_PAT := ["<3", "purr~", "mrrp!", "*happy*", "<3 <3"]
+
+func _mini_sync() -> void:
+	var wanted := "MINI ME" in worn
+	if wanted and mini == null:
+		mini = _critter(skin)
+		mini.scale = Vector3.ONE * 0.4
+		mini.name = "MiniMe"
+		var tag := mini.get_node("Tag") as Label3D
+		tag.visible = false
+		mini_talk = _text("", Vector3(0, 3.2, 0), mini, 0.009)
+		mini_talk.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		mini_talk.outline_size = 12
+		add_child(mini)
+		mini.global_position = player.global_position + Vector3(0.6, 0.0, 0.3)
+	if mini != null:
+		mini.visible = wanted
+
+func _mini_say(words: String, seconds: float) -> void:
+	if mini == null or not mini.visible:
+		return
+	_put(mini_talk, words)
+	mini_say_t = seconds
+
+func _mini_release(hand: int) -> void:
+	var feet := player.global_position
+	var yaw := player.global_rotation.y
+	var flat := Basis(Vector3.UP, yaw)
+	for side in [-1.0, 1.0]:
+		var shoulder := feet + flat * Vector3(side * 0.3, 0.62, 0.0)
+		if mini.global_position.distance_to(shoulder) < 0.55:
+			mini_state = 2
+			mini_side = side
+			_mini_say("*sits on your shoulder*", 2.0)
+			_buzz(hand, 0.3, 0.05)
+			return
+	mini_state = 0
+	_mini_say("whee!", 1.2)
+
+func _mini_react(kind: String) -> void:
+	match kind:
+		"pat":
+			_mini_say(MINI_PAT[randi() % MINI_PAT.size()], 1.6)
+			mini_cool = 1.2
+			_play("munch", mini.global_position)
+		"ouch":
+			_mini_say("ouch!", 1.5)
+		"alarm":
+			_mini_say("!!!", 1.5)
+		"jump":
+			_mini_say("WHEEE!", 1.2)
+
+func _mini_frame(delta: float) -> void:
+	if mini == null or not mini.visible:
+		return
+	mini_cool -= delta
+	var feet := player.global_position
+	var yaw := player.global_rotation.y
+	var flat := Basis(Vector3.UP, yaw)
+	var eye := camera.global_position
+	# hands: pick him up, or pat him by sweeping a paw over his head
+	for i in 2:
+		if not hands[i].visible:
+			if mini_held == i:
+				mini_held = -1
+				_mini_release(i)
+			continue
+		var hpos := hands[i].global_position
+		if mini_held == -1 and grips[i] > 0.6 and hpos.distance_to(mini.global_position + Vector3(0, 0.15, 0)) < 0.35:
+			mini_held = i
+			mini_state = 1
+			_mini_say("eep!", 1.2)
+			_buzz(i, 0.4, 0.06)
+		elif mini_held == i and grips[i] < 0.4:
+			mini_held = -1
+			_mini_release(i)
+		var speed := (hpos - mini_hand_last[i]).length() / maxf(delta, 0.001)
+		if mini_held != i and mini_cool <= 0.0 and speed > 0.25 and hpos.distance_to(mini.global_position + Vector3(0, 0.3, 0)) < 0.22:
+			_mini_react("pat")
+			_buzz(i, 0.3, 0.06)
+		mini_hand_last[i] = hpos
+	if mini_held >= 0:
+		var hand := hands[mini_held]
+		mini.global_position = hand.global_position + Vector3(0, -0.02, 0)
+		var facing := Vector3(eye.x - mini.global_position.x, 0, eye.z - mini.global_position.z)
+		mini.rotation.y = atan2(facing.x, facing.z)
+	elif mini_state == 2:
+		# on your shoulder: rides along with you, turns when you turn
+		var perch := feet + flat * Vector3(mini_side * 0.3, 0.62, 0.0)
+		mini.global_position = perch
+		mini.rotation.y = yaw
+		if player.velocity.y > 2.5 and mini_last_vy <= 2.5:
+			_mini_react("jump")
+	else:
+		# on the ground: trots beside you, and looks at you while standing still
+		var goal := feet + flat * Vector3(0.6, 0.0, 0.3)
+		var away := goal - mini.global_position
+		away.y = 0.0
+		if away.length() > 4.0:
+			mini.global_position = goal
+		else:
+			mini.global_position = mini.global_position.lerp(goal, 1.0 - exp(-3.0 * delta))
+		mini.global_position.y = feet.y
+		var toward := Vector3(eye.x - mini.global_position.x, 0, eye.z - mini.global_position.z)
+		if away.length() > 0.1:
+			mini.rotation.y = lerp_angle(mini.rotation.y, atan2(away.x, away.z), minf(delta * 5.0, 1.0))
+		else:
+			mini.rotation.y = lerp_angle(mini.rotation.y, atan2(toward.x, toward.z), minf(delta * 3.0, 1.0))
+	mini_last_vy = player.velocity.y
+	# speech bubbles fade by themselves; now and then he says something on his own
+	if mini_say_t > 0.0:
+		mini_say_t -= delta
+		if mini_say_t <= 0.0:
+			_put(mini_talk, "")
+	else:
+		mini_idle_t -= delta
+		if mini_idle_t <= 0.0:
+			mini_idle_t = randf_range(8.0, 14.0)
+			_mini_say(MINI_IDLE[randi() % MINI_IDLE.size()], 2.0)
 
 func _horror_frame(delta: float) -> void:
 	if not _horror_ensure():
@@ -8526,6 +8666,8 @@ func _check_mods() -> void:
 		_mod_frame(get_physics_process_delta_time())
 	_horror_frame(get_physics_process_delta_time())
 	_boss_frame(get_physics_process_delta_time())
+	_mini_sync()
+	_mini_frame(get_physics_process_delta_time())
 	if set_menu.visible and hands[0].visible:
 		var over := hands[0].global_position + Vector3(0, 0.42, 0)
 		var facing := camera.global_position - over
