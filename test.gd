@@ -971,6 +971,14 @@ func run() -> void:
 	await ticks(5)
 	expect(game.mini.global_position.y > game.player.global_position.y + 0.4, "on your shoulder he rides up high")
 	game.mini_state = 0
+	game.mini_spot = Vector3(1.4, 0, 0.3)
+	game.mini_wander = 99.0
+	game.mini.global_position = game.player.global_position + Vector3(0.6, 0, 0.3)
+	await ticks(5)
+	var was: Vector3 = game.mini.global_position
+	await ticks(60)
+	expect(game.mini.global_position.distance_to(was) > 0.3, "and he really walks about (%.2f m)" % game.mini.global_position.distance_to(was))
+	expect(game.CATEGORIES[5][0] == "PETS" and "MINI ME" in game.CATEGORIES[5][1] and not ("MINI ME" in game.CATEGORIES[3][1]), "mini me sits in his own PETS tab, not BACK")
 	game.worn = []
 	await ticks(5)
 	expect(not game.mini.visible, "take him off and he goes away")

@@ -68,8 +68,9 @@ const PRICES := {"TOP HAT": 30, "PARTY HAT": 15, "CROWN": 60, "WIZARD HAT": 40, 
 const CATEGORIES := [["HATS", ["TOP HAT", "PARTY HAT", "CROWN", "WIZARD HAT", "PROPELLER CAP", "HALO"]],
 	["FACE", ["GLASSES", "SUNGLASSES", "EYE PATCH", "SNORKEL"]],
 	["NECK", ["BOW TIE", "SCARF", "HEADPHONES", "FLOWER"]],
-	["BACK", ["CAPE", "BACKPACK", "ADMIN", "MINI ME"]],
-	["HANDS", ["BOXING GLOVES", "GOLD PAWS", "STAR SPARKS", "ICE MITTS", "SLIME PAWS", "FLAME PAWS"]]]
+	["BACK", ["CAPE", "BACKPACK", "ADMIN"]],
+	["HANDS", ["BOXING GLOVES", "GOLD PAWS", "STAR SPARKS", "ICE MITTS", "SLIME PAWS", "FLAME PAWS"]],
+	["PETS", ["MINI ME"]]]
 const HATS := ["TOP HAT", "PARTY HAT", "CROWN", "WIZARD HAT", "PROPELLER CAP", "HALO"]
 const EYEWEAR := ["GLASSES", "SUNGLASSES", "EYE PATCH", "SNORKEL"]
 const BEACH := Vector3(0, 0, 300)
@@ -450,6 +451,9 @@ var mini_side := 1.0
 var mini_say_t := 0.0
 var mini_idle_t := 10.0
 var mini_cool := 0.0
+var mini_spot := Vector3(0.6, 0.0, 0.3)
+var mini_wander := 1.0
+var mini_step := 0.0
 var mini_last_vy := 0.0
 var mini_hand_last: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var heart_clock := 8.0
@@ -1886,7 +1890,7 @@ func _build_wardrobe(pos: Vector3, turn: float) -> void:
 	stand_coins = _text("", Vector3(0.14, 1.88, -0.05), stand, 0.0024)
 	stand_tabs.clear()
 	for i in CATEGORIES.size():
-		_button(stand, Vector3(-0.62 + i * 0.31, 1.74, 0), CATEGORIES[i][0], Color(0.3, 0.25, 0.5), "stab", i, 0.3)
+		_button(stand, Vector3(-0.625 + i * 0.25, 1.74, 0), CATEGORIES[i][0], Color(0.3, 0.25, 0.5), "stab", i, 0.22)
 		stand_tabs.append(buttons.back())
 	_button(stand, Vector3(0.66, 1.88, 0), "DEV", Color(0.85, 0.65, 0.1), "devroom", null, 0.2)
 	stand_dev = buttons.back()
@@ -1934,6 +1938,9 @@ func _stand_refresh() -> void:
 		return
 	stand_coins.text = "COINS: %s" % _coins_text()
 	stand_dev.node.visible = developer
+	# the pets tab is for developers only
+	if stand_tabs.size() > 5:
+		(stand_tabs[5].node as Node3D).visible = developer
 	for i in stand_tabs.size():
 		(stand_tabs[i].node as MeshInstance3D).material_override = _material(Color(0.6, 0.45, 0.9) if i == stand_tab else Color(0.3, 0.25, 0.5))
 	var items: Array = CATEGORIES[stand_tab][1].duplicate()
@@ -5586,20 +5593,36 @@ func _mini_frame(delta: float) -> void:
 		if player.velocity.y > 2.5 and mini_last_vy <= 2.5:
 			_mini_react("jump")
 	else:
-		# on the ground: trots beside you, and looks at you while standing still
-		var goal := feet + flat * Vector3(0.6, 0.0, 0.3)
+		# on the ground: wanders about beside you on his own, with his paws swinging as he walks
+		var goal := feet + flat * mini_spot
 		var away := goal - mini.global_position
 		away.y = 0.0
 		if away.length() > 4.0:
 			mini.global_position = goal
+			away = Vector3.ZERO
+		mini_wander -= delta
+		if mini_wander <= 0.0:
+			mini_wander = randf_range(2.5, 5.0)
+			var roam := Vector2(randf_range(-1.6, 1.6), randf_range(-1.6, 1.6))
+			mini_spot = Vector3(0.6 + roam.x, 0.0, 0.3 + roam.y).limit_length(2.2)
+		var walking := away.length() > 0.08
+		if walking:
+			var step := minf(1.4 * delta, away.length())
+			mini.global_position += away.normalized() * step
+			mini.rotation.y = lerp_angle(mini.rotation.y, atan2(away.x, away.z), minf(delta * 6.0, 1.0))
+			mini_step += delta * 13.0
 		else:
-			mini.global_position = mini.global_position.lerp(goal, 1.0 - exp(-3.0 * delta))
-		mini.global_position.y = feet.y
-		var toward := Vector3(eye.x - mini.global_position.x, 0, eye.z - mini.global_position.z)
-		if away.length() > 0.1:
-			mini.rotation.y = lerp_angle(mini.rotation.y, atan2(away.x, away.z), minf(delta * 5.0, 1.0))
-		else:
+			var toward := Vector3(eye.x - mini.global_position.x, 0, eye.z - mini.global_position.z)
 			mini.rotation.y = lerp_angle(mini.rotation.y, atan2(toward.x, toward.z), minf(delta * 3.0, 1.0))
+		mini.global_position.y = feet.y + (absf(sin(mini_step)) * 0.05 if walking else 0.0)
+		# legs swing opposite each other while he walks
+		var swing := sin(mini_step) * 0.7 if walking else 0.0
+		var left := mini.get_node_or_null("PawL") as Node3D
+		var right := mini.get_node_or_null("PawR") as Node3D
+		if left:
+			left.rotation = Vector3(swing, PI, 0)
+		if right:
+			right.rotation = Vector3(-swing, PI, 0)
 	mini_last_vy = player.velocity.y
 	# speech bubbles fade by themselves; now and then he says something on his own
 	if mini_say_t > 0.0:
