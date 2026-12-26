@@ -142,7 +142,7 @@ func run() -> void:
 			b.node.visible = true
 		game.cam_node.visible = game.cam_node.is_ancestor_of(b.node)
 		game.set_menu.visible = game.set_menu.is_ancestor_of(b.node)
-		if b.value is String and (b.value == "ADMIN" or b.value == "PETS"):
+		if (b.value is String and b.value == "ADMIN") or (b.action == "stab" and b.value == 5):
 			b.node.visible = true       # only shown to developers, who we are not pretending to be
 		game.hands[1].global_position = b.node.global_position
 		game.hands[1].visible = true
