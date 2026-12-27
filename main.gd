@@ -5782,13 +5782,6 @@ func _mini_frame(delta: float) -> void:
 		if mini_pose != "":
 			mini_pose = ""
 		var goal := feet + flat * mini_spot
-		# walls stop him: cast from you to where he wants to be, and stay on your side
-		var mini_wall_q := PhysicsRayQueryParameters3D.create(feet + Vector3(0, 0.4, 0), goal + Vector3(0, 0.4, 0), 1)
-		mini_wall_q.exclude = [player.get_rid()]
-		var mini_wall_hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(mini_wall_q)
-		if not mini_wall_hit.is_empty():
-			var back: Vector3 = mini_wall_hit.normal * 0.18
-			goal = Vector3(mini_wall_hit.position.x + back.x, feet.y, mini_wall_hit.position.z + back.z)
 		goal.y = feet.y
 		# walls and posts stop him: if the way to you is blocked, he stands at the wall instead
 		var wall_q := PhysicsRayQueryParameters3D.create(feet + Vector3.UP * 0.3, goal + Vector3.UP * 0.3, 1)
@@ -5817,7 +5810,8 @@ func _mini_frame(delta: float) -> void:
 			mini_swing = 0.0
 			var toward := Vector3(eye.x - mini.global_position.x, 0, eye.z - mini.global_position.z)
 			mini.rotation.y = lerp_angle(mini.rotation.y, atan2(toward.x, toward.z), minf(delta * 3.0, 1.0))
-		var floor_y := _mini_floor(feet)
+		# the floor under where he really is (not under you), so he never hovers when you are up on the stump
+		var floor_y := _mini_floor(Vector3(mini.global_position.x, feet.y, mini.global_position.z))
 		if mini_fall != 0.0 or mini.global_position.y > floor_y + 0.02:
 			# let go in the air: he falls, and lands with a squash
 			mini_fall -= 9.8 * delta
