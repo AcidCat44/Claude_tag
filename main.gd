@@ -5783,20 +5783,20 @@ func _mini_frame(delta: float) -> void:
 			mini_pose = ""
 		var goal := feet + flat * mini_spot
 		# walls stop him: cast from you to where he wants to be, and stay on your side
-		var wall := PhysicsRayQueryParameters3D.create(feet + Vector3(0, 0.4, 0), goal + Vector3(0, 0.4, 0), 1)
-		wall.exclude = [player.get_rid()]
-		var wall_hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(wall)
-		if not wall_hit.is_empty():
-			var back: Vector3 = wall_hit.normal * 0.18
-			goal = Vector3(wall_hit.position.x + back.x, feet.y, wall_hit.position.z + back.z)
+		var mini_wall_q := PhysicsRayQueryParameters3D.create(feet + Vector3(0, 0.4, 0), goal + Vector3(0, 0.4, 0), 1)
+		mini_wall_q.exclude = [player.get_rid()]
+		var mini_wall_hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(mini_wall_q)
+		if not mini_wall_hit.is_empty():
+			var back: Vector3 = mini_wall_hit.normal * 0.18
+			goal = Vector3(mini_wall_hit.position.x + back.x, feet.y, mini_wall_hit.position.z + back.z)
 		goal.y = feet.y
 		# walls and posts stop him: if the way to you is blocked, he stands at the wall instead
 		var wall_q := PhysicsRayQueryParameters3D.create(feet + Vector3.UP * 0.3, goal + Vector3.UP * 0.3, 1)
 		wall_q.exclude = [player.get_rid()]
-		var wall_hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(wall_q)
-		if not wall_hit.is_empty():
+		var mini_wall_hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(wall_q)
+		if not mini_wall_hit.is_empty():
 			var back := (feet - goal).normalized()
-			goal = (wall_hit.position as Vector3) + back * 0.3
+			goal = (mini_wall_hit.position as Vector3) + back * 0.3
 			goal.y = feet.y
 		var away := goal - mini.global_position
 		away.y = 0.0
