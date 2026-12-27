@@ -5646,11 +5646,11 @@ func _mini_react(kind: String) -> void:
 
 # the floor under a point, found with a ray that ignores you, so he never floats above your head
 func _mini_floor(at: Vector3) -> float:
-	var query := PhysicsRayQueryParameters3D.create(Vector3(at.x, at.y + 1.5, at.z), Vector3(at.x, at.y - 6.0, at.z), 1)
+	var query := PhysicsRayQueryParameters3D.create(Vector3(at.x, at.y + 1.5, at.z), Vector3(at.x, at.y - 40.0, at.z), 1)
 	query.exclude = [player.get_rid()]
 	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty():
-		return at.y
+		return 0.0
 	return hit.position.y
 
 # the little animations, layered over his pose every frame
@@ -5782,6 +5782,15 @@ func _mini_frame(delta: float) -> void:
 		if mini_pose != "":
 			mini_pose = ""
 		var goal := feet + flat * mini_spot
+		goal.y = feet.y
+		# walls and posts stop him: if the way to you is blocked, he stands at the wall instead
+		var wall_q := PhysicsRayQueryParameters3D.create(feet + Vector3.UP * 0.3, goal + Vector3.UP * 0.3, 1)
+		wall_q.exclude = [player.get_rid()]
+		var wall_hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(wall_q)
+		if not wall_hit.is_empty():
+			var back := (feet - goal).normalized()
+			goal = (wall_hit.position as Vector3) + back * 0.3
+			goal.y = feet.y
 		var away := goal - mini.global_position
 		away.y = 0.0
 		if away.length() > 4.0:
