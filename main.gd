@@ -472,6 +472,10 @@ var mini_pivot_last := Vector3.ZERO
 var mini_fall := 0.0
 var mini_last_pos := Vector3.ZERO
 var mini_trail_t := 0.0
+var say_menu: Node3D
+var say_label: Label3D
+var say_text := ""
+var say_a_down := [false, false]
 var heart_clock := 8.0
 var mimic_chase_clock := 0.0
 var mimic_goal := Vector3.ZERO
@@ -556,6 +560,7 @@ func _ready() -> void:
 	_build_menu()
 	_build_mod_menu()
 	_build_set_menu()
+	_build_say_menu()
 	net = Net.new()
 	add_child(net)
 	net.received.connect(_on_message)
@@ -743,6 +748,9 @@ func _apply_settings() -> void:
 	file.save("user://settings.cfg")
 
 func _press(action: String, value: Variant) -> void:
+	if action.begins_with("say"):
+		_say_press(action, value)
+		return
 	match action:
 		"camtoggle": _toggle_camera()
 		"cambring":
@@ -2588,10 +2596,13 @@ func _build_stump() -> void:
 		_wood(Vector3(0, HIGH + 2.4, end * (STUMP + 0.2)), Vector3(width, 0.8, 0.4), 0.0, wood)
 	# porch, then little platforms spiralling down to the ground
 	_block(Vector3(0, HIGH - 0.125, STUMP + 1.2), Vector3(2.0, 0.25, 1.8), bark)
-	for k in range(1, 9):
-		var a := k * 0.34
+	# a gentle helix of overlapping steps, each only a quarter metre up, so you can walk or climb it
+	var steps := 20
+	for k in range(0, steps + 1):
+		var a := k * 0.3
 		var out := Vector3(sin(a), 0, cos(a))
-		_block(out * (STUMP + 1.1) + Vector3.UP * (HIGH - k * 0.58 - 0.125), Vector3(1.2, 0.25, 1.3), Color(0.55, 0.38, 0.2), a)
+		var rise := HIGH * float(k) / float(steps)
+		_block(out * (STUMP + 1.1) + Vector3.UP * (rise - 0.125), Vector3(1.6, 0.25, 1.6), Color(0.55, 0.38, 0.2), a)
 	preview = _critter(skin)
 	preview.position = Vector3(2.4, HIGH, -2.2)
 	preview.rotation.y = atan2(-2.4, 2.2)
@@ -5767,16 +5778,9 @@ func _mini_frame(delta: float) -> void:
 	else:
 		# on the ground: wanders beside you, or sits and sleeps if you stay still a long time
 		var moving := player.velocity.length() > 0.4
-		if moving:
-			mini_still = 0.0
-			if mini_pose != "":
-				_mini_react("wake")
-		else:
-			mini_still += delta
-			if mini_pose == "" and mini_still > 25.0:
-				_mini_react("sit")
-			elif mini_pose == "sit" and mini_still > 55.0:
-				_mini_react("sleep")
+		mini_still = 0.0
+		if mini_pose != "":
+			mini_pose = ""
 		var goal := feet + flat * mini_spot
 		var away := goal - mini.global_position
 		away.y = 0.0
@@ -5784,11 +5788,8 @@ func _mini_frame(delta: float) -> void:
 			mini.global_position = goal
 			away = Vector3.ZERO
 			_mini_react("wait")
-		mini_wander -= delta
-		if mini_wander <= 0.0:
-			mini_wander = randf_range(2.5, 5.0)
-			var roam := Vector2(randf_range(-1.6, 1.6), randf_range(-1.6, 1.6))
-			mini_spot = Vector3(0.6 + roam.x, 0.0, 0.3 + roam.y).limit_length(2.2)
+		# always following: he stays right beside you, never wandering off
+		mini_spot = Vector3(0.6, 0.0, 0.3)
 		var walking := away.length() > 0.08 and mini_pose == ""
 		if walking:
 			var step := minf(1.4 * delta, away.length())
@@ -5836,6 +5837,75 @@ func _mini_frame(delta: float) -> void:
 		if mini_idle_t <= 0.0:
 			mini_idle_t = 4.0
 			_mini_say("zzz", 1.8)
+
+# ---------- MINI ME talks back: type to him while holding him, and the server asks an AI ----------
+
+func _build_say_menu() -> void:
+	say_menu = Node3D.new()
+	say_menu.visible = false
+	say_menu.scale = Vector3.ONE * 0.5
+	add_child(say_menu)
+	_panel(say_menu, Vector3(0, -0.02, -0.06), Vector3(1.3, 0.85, 0.02), Color(0.08, 0.12, 0.16))
+	say_label = _cam_text("_", Vector3(0, 0.27, -0.02), say_menu, 0.0026)
+	var plain := Color(0.2, 0.28, 0.4)
+	var rows := ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"]
+	for r in 3:
+		var row: String = rows[r]
+		for k in row.length():
+			var x := (k - (row.length() - 1) / 2.0) * 0.12
+			_dev_key(say_menu, Vector3(x, 0.12 - r * 0.15, 0), row[k], plain, "saykey", row[k].to_lower(), 0.1)
+	_dev_key(say_menu, Vector3(-0.45, -0.33, 0), "DEL", plain, "saydel", null, 0.28)
+	_dev_key(say_menu, Vector3(-0.15, -0.33, 0), "SPACE", plain, "saykey", " ", 0.28)
+	_dev_key(say_menu, Vector3(0.15, -0.33, 0), "SAY", Color(0.2, 0.5, 0.3), "saysend", null, 0.28)
+	_dev_key(say_menu, Vector3(0.45, -0.33, 0), "CLOSE", Color(0.5, 0.15, 0.15), "sayclose", null, 0.28)
+
+# A opens the keyboard, but only while you are holding him
+func _toggle_say() -> void:
+	if mini == null or not mini.visible or mini_held < 0:
+		say_menu.visible = false
+		return
+	say_menu.visible = not say_menu.visible
+	if say_menu.visible:
+		set_menu.visible = false
+		mod_menu.visible = false
+		var ahead := -camera.global_basis.z
+		ahead.y = 0.0
+		ahead = ahead.normalized() if ahead.length() > 0.01 else Vector3.FORWARD
+		say_menu.global_position = camera.global_position + ahead * 0.6 + Vector3.DOWN * 0.1
+		say_menu.rotation.y = atan2(-ahead.x, -ahead.z)
+		say_label.text = say_text + "_"
+
+func _say_press(action: String, value: Variant) -> void:
+	match action:
+		"saykey":
+			if say_text.length() < 120:
+				say_text += str(value)
+		"saydel":
+			say_text = say_text.left(-1)
+		"saysend":
+			var words := say_text.strip_edges()
+			say_text = ""
+			say_menu.visible = false
+			if words == "":
+				return
+			if not online:
+				_mini_say("(join a room to talk to me)", 3.0)
+				return
+			_mini_say("...", 20.0)
+			net.send({"t": "ask", "text": words})
+			return
+		"sayclose":
+			say_menu.visible = false
+	say_label.text = say_text + "_"
+
+# the AI's answer comes back from the server
+func _mini_reply(words: String) -> void:
+	var clean := words.strip_edges()
+	if clean == "":
+		clean = "..."
+	_mini_say(clean, clampf(clean.length() * 0.07 + 3.0, 4.0, 12.0))
+	_mini_anim("hop", 0.4)
+	_play("munch", mini.global_position if mini != null else camera.global_position)
 
 func _horror_frame(delta: float) -> void:
 	if not _horror_ensure():
@@ -6096,6 +6166,8 @@ func _on_message(m: Dictionary) -> void:
 			_apply_settings()
 		"voice":
 			_hear(int(m.get("id", 0)), str(m.get("d", "")))
+		"mini":
+			_mini_reply(str(m.get("text", "")))
 		"reported":
 			_say("REPORT: %s was reported (%d)" % [str(m.get("name", "?")), int(m.get("count", 1))])
 		"mod":
@@ -8893,6 +8965,13 @@ func _check_mods() -> void:
 	_boss_frame(get_physics_process_delta_time())
 	_mini_sync()
 	_mini_frame(get_physics_process_delta_time())
+	for i in 2:
+		var a_down := controllers[i].is_button_pressed("ax_button")
+		if a_down and not say_a_down[i]:
+			_toggle_say()
+		say_a_down[i] = a_down
+	if say_menu.visible and mini_held < 0:
+		say_menu.visible = false
 	if set_menu.visible and hands[0].visible:
 		var over := hands[0].global_position + Vector3(0, 0.42, 0)
 		var facing := camera.global_position - over

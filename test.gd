@@ -989,10 +989,7 @@ func run() -> void:
 	game.mini_still = 30.0
 	game.player.velocity = Vector3.ZERO
 	await ticks(3)
-	expect(game.mini_pose == "sit", "he sits down when you stand still for a while")
-	game.player.velocity = Vector3(2, 0, 0)
-	await ticks(3)
-	expect(game.mini_pose == "" and game.mini_still < 1.0, "and wakes when you move")
+	expect(game.mini_pose == "", "he never sits or sleeps: he always follows you")
 	game.mini_wander = 99.0
 	game.mini.global_position = game.player.global_position + Vector3(0.6, 0, 0.3)
 	await ticks(5)
@@ -1016,6 +1013,18 @@ func run() -> void:
 	game._mini_frame(1.0 / 72.0)
 	expect(game.mini_held == -1, "let go and he drops")
 	game.hands[0].visible = false
+	# talking to him
+	game._toggle_say()
+	expect(not game.say_menu.visible, "the keyboard does not open unless you hold him")
+	game._on_message({"t": "mini", "text": "hello there, friend"})
+	expect(game.mini_talk.text == "hello there, friend", "his AI reply shows above his head")
+	game._say_press("saykey", "h")
+	game._say_press("saykey", "i")
+	expect(game.say_text == "hi", "the keyboard types")
+	game._say_press("saydel", null)
+	expect(game.say_text == "h", "and deletes")
+	game._say_press("saysend", null)
+	expect(game.say_text == "", "SAY sends it and clears the box")
 	game.worn = []
 	await ticks(5)
 	expect(not game.mini.visible, "take him off and he goes away")

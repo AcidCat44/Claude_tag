@@ -33,6 +33,9 @@ server.stdout.once('data', async () => {
   const heard = await b.next('voice');
   assert.equal(heard.d, 'AAAA');
   assert.equal(typeof heard.id, 'number');
+  // MINI ME: no AI key in the test, so he says so
+  a.send({ t: 'ask', text: 'hi mini' });
+  assert.equal((await a.next('mini')).text, 'my brain is not plugged in yet');
   a.send({ t: 'modkey', key: 'secretkey123' });
   assert.equal((await a.next('mod')).ok, true);
   b.send({ t: 'report', id: welcome.peers[0].id });
