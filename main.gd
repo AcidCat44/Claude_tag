@@ -456,6 +456,15 @@ var mini_wander := 1.0
 var mini_step := 0.0
 var mini_last_vy := 0.0
 var mini_hand_last: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var mini_anim := ""
+var mini_anim_t := 0.0
+var mini_anim_len := 0.5
+var mini_pose := ""
+var mini_still := 0.0
+var mini_greet_t := 0.0
+var mini_turn_acc := 0.0
+var mini_last_yaw := 0.0
+var mini_swing := 0.0
 var heart_clock := 8.0
 var mimic_chase_clock := 0.0
 var mimic_goal := Vector3.ZERO
@@ -5180,6 +5189,8 @@ func _boss_shoot(hand: int) -> void:
 		var line := _mesh(beam, _glow(Color(1.0, 0.8, 0.3)), Vector3.ZERO, self)
 		line.global_transform = Transform3D(Basis.looking_at(finish - start, Vector3.UP), (start + finish) / 2.0)
 		get_tree().create_timer(0.06).timeout.connect(line.queue_free)
+	if randf() < 0.2:
+		_mini_react("pew")
 	_play("click", start)
 	_buzz(hand, 0.5, 0.04)
 
@@ -5255,6 +5266,7 @@ func _boss_heart_frame(delta: float) -> void:
 		if flat < 1.4 and absf(feet.y + 0.5 - node.global_position.y) < 3.0:
 			player_hp = minf(player_hp + 40.0, 100.0)
 			_boss_say("+40% HEALTH", 1.5, Color(0.4, 1.0, 0.5))
+			_mini_react("heal")
 			_play("munch", node.global_position)
 			_buzz(0, 0.7, 0.12)
 			_buzz(1, 0.7, 0.12)
@@ -5288,6 +5300,8 @@ func _boss_spot() -> Vector3:
 	return Vector3(x, BOSS_AT.y, z)
 
 func _disaster(kind: String) -> void:
+	if kind == "meteor" or kind == "bolt":
+		_mini_react("warn")
 	var count := 1
 	match kind:
 		"meteor":
@@ -5498,8 +5512,9 @@ func _boss_frame(delta: float) -> void:
 
 # ---------- MINI ME: a little copy of you that reacts (developer cosmetic) ----------
 
-const MINI_IDLE := ["hi!", "*yawn*", "zzz", "*sniff*", "hehe", "boop", "what's up?", "*wags*"]
-const MINI_PAT := ["<3", "purr~", "mrrp!", "*happy*", "<3 <3"]
+const MINI_IDLE: Array[String] = ["hi!", "*yawn*", "*sniff*", "hehe", "boop", "what's up?", "*wags*", "la la la", "*hums*", "nice day!", "where are we going?", "*stretches*", "i'm hungry", "*tap tap*", "mrrp?", "booo!", "*looks around*", "is that a bug?"]
+const MINI_PAT: Array[String] = ["<3", "purr~", "mrrp!", "*happy*", "<3 <3", "hehe that tickles", "more!", "*leans in*", "eeee!"]
+const MINI_HEART: Array[String] = ["yum!", "+40%!", "nom nom", "heal!"]
 
 func _mini_sync() -> void:
 	var wanted := "MINI ME" in worn
@@ -5523,41 +5538,145 @@ func _mini_say(words: String, seconds: float) -> void:
 	_put(mini_talk, words)
 	mini_say_t = seconds
 
+func _mini_anim(kind: String, seconds: float) -> void:
+	mini_anim = kind
+	mini_anim_t = seconds
+	mini_anim_len = seconds
+
 func _mini_release(hand: int) -> void:
 	var feet := player.global_position
-	var yaw := player.global_rotation.y
-	var flat := Basis(Vector3.UP, yaw)
+	var flat := Basis(Vector3.UP, player.global_rotation.y)
 	for side in [-1.0, 1.0]:
 		var shoulder := feet + flat * Vector3(side * 0.3, 0.62, 0.0)
 		if mini.global_position.distance_to(shoulder) < 0.55:
 			mini_state = 2
 			mini_side = side
-			_mini_say("*sits on your shoulder*", 2.0)
+			_mini_react("shoulder")
 			_buzz(hand, 0.3, 0.05)
 			return
 	mini_state = 0
-	_mini_say("whee!", 1.2)
+	_mini_react("drop")
 
 func _mini_react(kind: String) -> void:
+	if mini == null or not mini.visible:
+		return
 	match kind:
+		"wear":
+			_mini_say("hi! i'm you!", 2.0)
+			_mini_anim("hop", 0.4)
 		"pat":
 			_mini_say(MINI_PAT[randi() % MINI_PAT.size()], 1.6)
+			_mini_anim("shake", 0.4)
 			mini_cool = 1.2
 			_play("munch", mini.global_position)
 		"ouch":
 			_mini_say("ouch!", 1.5)
+			_mini_anim("shake", 0.5)
 		"alarm":
 			_mini_say("!!!", 1.5)
+			_mini_anim("cower", 1.2)
+		"warn":
+			_mini_say("uh oh!", 1.8)
+			_mini_anim("cower", 0.8)
 		"jump":
 			_mini_say("WHEEE!", 1.2)
+			_mini_anim("hop", 0.5)
+		"oof":
+			_mini_say("oof!", 1.2)
+			_mini_anim("squash", 0.3)
+		"spin":
+			_mini_say("wheee~", 1.4)
+			_mini_anim("spin", 0.6)
+		"heal":
+			_mini_say(MINI_HEART[randi() % MINI_HEART.size()], 1.5)
+			_mini_anim("spin", 0.6)
+		"pew":
+			_mini_say("pew pew!", 1.2)
+			_mini_anim("hop", 0.3)
+		"hi":
+			_mini_say("hi!! *waves*", 2.0)
+			_mini_anim("wave", 1.6)
+		"wait":
+			_mini_say("wait for me!", 1.5)
+			_mini_anim("hop", 0.4)
+		"eep":
+			_mini_say("eep!", 1.2)
+			_mini_anim("shake", 0.3)
+		"drop":
+			_mini_say("whee!", 1.2)
+			_mini_anim("hop", 0.4)
+		"shoulder":
+			_mini_say("*sits on your shoulder*", 2.0)
+			_mini_anim("hop", 0.4)
+		"sit":
+			_mini_say("*sits down*", 2.0)
+			_mini_anim("squash", 0.4)
+			mini_pose = "sit"
+		"sleep":
+			_mini_say("zzz...", 3.0)
+			mini_pose = "sleep"
+		"wake":
+			_mini_say("huh?! oh, hi!", 2.0)
+			_mini_anim("hop", 0.4)
+			mini_pose = ""
+
+# the floor under a point, found with a ray that ignores you, so he never floats above your head
+func _mini_floor(at: Vector3) -> float:
+	var query := PhysicsRayQueryParameters3D.create(Vector3(at.x, at.y + 1.5, at.z), Vector3(at.x, at.y - 6.0, at.z), 1)
+	query.exclude = [player.get_rid()]
+	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return at.y
+	return hit.position.y
+
+# the little animations, layered over his pose every frame
+func _mini_pose_frame(delta: float) -> void:
+	var lift := 0.0
+	var tilt := 0.0
+	var squash := 1.0
+	var wave := false
+	var cower := false
+	if mini_anim != "":
+		mini_anim_t -= delta
+		var p := clampf(1.0 - mini_anim_t / mini_anim_len, 0.0, 1.0)
+		match mini_anim:
+			"hop":
+				lift = sin(p * PI) * 0.25
+			"shake":
+				tilt = sin(p * 80.0) * 0.25 * (1.0 - p)
+			"squash":
+				squash = 0.6 + absf(p - 0.5) * 0.8
+			"spin":
+				mini.rotation.y += delta * TAU / mini_anim_len
+			"wave":
+				wave = true
+			"cower":
+				cower = true
+				squash = 0.6
+		if mini_anim_t <= 0.0:
+			mini_anim = ""
+	if mini_pose == "sit":
+		squash = minf(squash, 0.75)
+	elif mini_pose == "sleep":
+		squash = minf(squash, 0.7)
+		tilt = 0.35
+	mini.global_position.y += lift
+	mini.rotation.z = tilt
+	mini.scale = Vector3(0.4, 0.4 * squash, 0.4)
+	var left := mini.get_node_or_null("PawL") as Node3D
+	var right := mini.get_node_or_null("PawR") as Node3D
+	if left:
+		left.rotation = Vector3(-2.6 if cower else (mini_swing if not wave else 0.0), PI, 0)
+	if right:
+		right.rotation = Vector3(-2.6 if cower else (-2.4 if wave else -mini_swing), PI, 0)
 
 func _mini_frame(delta: float) -> void:
 	if mini == null or not mini.visible:
 		return
 	mini_cool -= delta
+	mini_greet_t -= delta
 	var feet := player.global_position
-	var yaw := player.global_rotation.y
-	var flat := Basis(Vector3.UP, yaw)
+	var flat := Basis(Vector3.UP, player.global_rotation.y)
 	var eye := camera.global_position
 	# hands: pick him up, or pat him by sweeping a paw over his head
 	for i in 2:
@@ -5570,7 +5689,8 @@ func _mini_frame(delta: float) -> void:
 		if mini_held == -1 and grips[i] > 0.6 and hpos.distance_to(mini.global_position + Vector3(0, 0.15, 0)) < 0.35:
 			mini_held = i
 			mini_state = 1
-			_mini_say("eep!", 1.2)
+			mini_pose = ""
+			_mini_react("eep")
 			_buzz(i, 0.4, 0.06)
 		elif mini_held == i and grips[i] < 0.4:
 			mini_held = -1
@@ -5580,60 +5700,91 @@ func _mini_frame(delta: float) -> void:
 			_mini_react("pat")
 			_buzz(i, 0.3, 0.06)
 		mini_hand_last[i] = hpos
+	# your body: jumps, hard landings and quick spins
+	if player.velocity.y > 3.0 and mini_last_vy <= 3.0 and mini_held < 0:
+		_mini_react("jump")
+	if mini_last_vy < -4.0 and player.velocity.y > -0.5 and mini_held < 0:
+		_mini_react("oof")
+	mini_last_vy = player.velocity.y
+	var yaw_now := camera.global_rotation.y
+	mini_turn_acc += angle_difference(mini_last_yaw, yaw_now)
+	mini_last_yaw = yaw_now
+	mini_turn_acc = move_toward(mini_turn_acc, 0.0, delta * 1.5)
+	if absf(mini_turn_acc) > 4.0:
+		mini_turn_acc = 0.0
+		_mini_react("spin")
+	# he looks up at you when you stare at him
+	if mini_greet_t <= 0.0 and mini_held < 0 and mini_state == 0:
+		var to_mini := mini.global_position + Vector3(0, 0.4, 0) - eye
+		if to_mini.length() < 3.0 and (-camera.global_basis.z).dot(to_mini.normalized()) > 0.9:
+			mini_greet_t = 20.0
+			_mini_react("hi")
 	if mini_held >= 0:
 		var hand := hands[mini_held]
 		mini.global_position = hand.global_position + Vector3(0, -0.02, 0)
 		var facing := Vector3(eye.x - mini.global_position.x, 0, eye.z - mini.global_position.z)
 		mini.rotation.y = atan2(facing.x, facing.z)
+		mini_swing = 0.0
 	elif mini_state == 2:
 		# on your shoulder: rides along with you, turns when you turn
 		var perch := feet + flat * Vector3(mini_side * 0.3, 0.62, 0.0)
 		mini.global_position = perch
-		mini.rotation.y = yaw
-		if player.velocity.y > 2.5 and mini_last_vy <= 2.5:
-			_mini_react("jump")
+		mini.rotation.y = player.global_rotation.y
+		mini_swing = 0.0
 	else:
-		# on the ground: wanders about beside you on his own, with his paws swinging as he walks
+		# on the ground: wanders beside you, or sits and sleeps if you stay still a long time
+		var moving := player.velocity.length() > 0.4
+		if moving:
+			mini_still = 0.0
+			if mini_pose != "":
+				_mini_react("wake")
+		else:
+			mini_still += delta
+			if mini_pose == "" and mini_still > 25.0:
+				_mini_react("sit")
+			elif mini_pose == "sit" and mini_still > 55.0:
+				_mini_react("sleep")
 		var goal := feet + flat * mini_spot
 		var away := goal - mini.global_position
 		away.y = 0.0
 		if away.length() > 4.0:
 			mini.global_position = goal
 			away = Vector3.ZERO
+			_mini_react("wait")
 		mini_wander -= delta
 		if mini_wander <= 0.0:
 			mini_wander = randf_range(2.5, 5.0)
 			var roam := Vector2(randf_range(-1.6, 1.6), randf_range(-1.6, 1.6))
 			mini_spot = Vector3(0.6 + roam.x, 0.0, 0.3 + roam.y).limit_length(2.2)
-		var walking := away.length() > 0.08
+		var walking := away.length() > 0.08 and mini_pose == ""
 		if walking:
 			var step := minf(1.4 * delta, away.length())
 			mini.global_position += away.normalized() * step
 			mini.rotation.y = lerp_angle(mini.rotation.y, atan2(away.x, away.z), minf(delta * 6.0, 1.0))
 			mini_step += delta * 13.0
+			mini_swing = sin(mini_step) * 0.7
 		else:
+			mini_swing = 0.0
 			var toward := Vector3(eye.x - mini.global_position.x, 0, eye.z - mini.global_position.z)
 			mini.rotation.y = lerp_angle(mini.rotation.y, atan2(toward.x, toward.z), minf(delta * 3.0, 1.0))
-		mini.global_position.y = feet.y + (absf(sin(mini_step)) * 0.05 if walking else 0.0)
-		# legs swing opposite each other while he walks
-		var swing := sin(mini_step) * 0.7 if walking else 0.0
-		var left := mini.get_node_or_null("PawL") as Node3D
-		var right := mini.get_node_or_null("PawR") as Node3D
-		if left:
-			left.rotation = Vector3(swing, PI, 0)
-		if right:
-			right.rotation = Vector3(-swing, PI, 0)
-	mini_last_vy = player.velocity.y
+		var floor_y := _mini_floor(mini.global_position)
+		mini.global_position.y = floor_y + (absf(sin(mini_step)) * 0.04 if walking else 0.0)
+	_mini_pose_frame(delta)
 	# speech bubbles fade by themselves; now and then he says something on his own
 	if mini_say_t > 0.0:
 		mini_say_t -= delta
 		if mini_say_t <= 0.0:
 			_put(mini_talk, "")
-	else:
+	elif mini_pose == "":
 		mini_idle_t -= delta
 		if mini_idle_t <= 0.0:
 			mini_idle_t = randf_range(8.0, 14.0)
 			_mini_say(MINI_IDLE[randi() % MINI_IDLE.size()], 2.0)
+	elif mini_pose == "sleep":
+		mini_idle_t -= delta
+		if mini_idle_t <= 0.0:
+			mini_idle_t = 4.0
+			_mini_say("zzz", 1.8)
 
 func _horror_frame(delta: float) -> void:
 	if not _horror_ensure():

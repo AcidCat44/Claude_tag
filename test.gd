@@ -972,6 +972,27 @@ func run() -> void:
 	expect(game.mini.global_position.y > game.player.global_position.y + 0.4, "on your shoulder he rides up high")
 	game.mini_state = 0
 	game.mini_spot = Vector3(1.4, 0, 0.3)
+	# he stands on the floor, not in the air
+	game.mini_wander = 99.0
+	await ticks(30)
+	var floor_q := PhysicsRayQueryParameters3D.create(game.mini.global_position + Vector3.UP * 1.5, game.mini.global_position + Vector3.DOWN * 6.0, 1)
+	floor_q.exclude = [game.player.get_rid()]
+	var floor_hit: Dictionary = game.get_world_3d().direct_space_state.intersect_ray(floor_q)
+	expect(not floor_hit.is_empty() and absf(game.mini.global_position.y - floor_hit.position.y) < 0.06, "mini me stands on the floor")
+	# more reactions
+	game._mini_react("spin")
+	expect(game.mini_anim == "spin", "he spins when you spin")
+	game._mini_react("sleep")
+	expect(game.mini_pose == "sleep", "he falls asleep")
+	game._mini_react("wake")
+	expect(game.mini_pose == "", "and wakes up")
+	game.mini_still = 30.0
+	game.player.velocity = Vector3.ZERO
+	await ticks(3)
+	expect(game.mini_pose == "sit", "he sits down when you stand still for a while")
+	game.player.velocity = Vector3(2, 0, 0)
+	await ticks(3)
+	expect(game.mini_pose == "" and game.mini_still < 1.0, "and wakes when you move")
 	game.mini_wander = 99.0
 	game.mini.global_position = game.player.global_position + Vector3(0.6, 0, 0.3)
 	await ticks(5)
