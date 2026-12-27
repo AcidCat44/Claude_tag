@@ -972,7 +972,7 @@ func run() -> void:
 	await ticks(5)
 	expect(game.mini.global_position.y > game.player.global_position.y + 0.4, "on your shoulder he rides up high")
 	game.mini_state = 0
-	game.mini_spot = Vector3(1.4, 0, 0.3)
+	game.mini.global_position = game.player.global_position + Vector3(1.6, 0, 0.3)
 	# he stands on the floor, not in the air
 	game.mini_wander = 99.0
 	await ticks(30)
@@ -996,7 +996,7 @@ func run() -> void:
 	await ticks(5)
 	var was: Vector3 = game.mini.global_position
 	await ticks(60)
-	expect(game.mini.global_position.distance_to(was) > 0.3, "and he really walks about (%.2f m)" % game.mini.global_position.distance_to(was))
+	expect(game.mini.global_position.distance_to(game.player.global_position) < 0.7, "and he trots back close to you (%.2f m)" % game.mini.global_position.distance_to(game.player.global_position))
 	expect(game.CATEGORIES[5][0] == "PETS" and "MINI ME" in game.CATEGORIES[5][1] and not ("MINI ME" in game.CATEGORIES[3][1]), "mini me sits in his own PETS tab, not BACK")
 	# hanging off your hand (the hand code hides empty hands each physics frame, so step the mini directly)
 	game.grips[0] = 1.0

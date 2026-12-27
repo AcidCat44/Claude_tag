@@ -451,7 +451,7 @@ var mini_side := 1.0
 var mini_say_t := 0.0
 var mini_idle_t := 10.0
 var mini_cool := 0.0
-var mini_spot := Vector3(0.6, 0.0, 0.3)
+var mini_spot := Vector3(0.35, 0.0, 0.15)
 var mini_wander := 1.0
 var mini_step := 0.0
 var mini_last_vy := 0.0
@@ -2596,10 +2596,10 @@ func _build_stump() -> void:
 		_wood(Vector3(0, HIGH + 2.4, end * (STUMP + 0.2)), Vector3(width, 0.8, 0.4), 0.0, wood)
 	# porch, then little platforms spiralling down to the ground
 	_block(Vector3(0, HIGH - 0.125, STUMP + 1.2), Vector3(2.0, 0.25, 1.8), bark)
-	# a gentle helix of overlapping steps, each only a quarter metre up, so you can walk or climb it
+	# a gentle helix of overlapping steps on the side of the trunk, each a quarter metre up, ending at the porch; the door stays clear
 	var steps := 20
 	for k in range(0, steps + 1):
-		var a := k * 0.3
+		var a := 2.4 * (1.0 - float(k) / float(steps))
 		var out := Vector3(sin(a), 0, cos(a))
 		var rise := HIGH * float(k) / float(steps)
 		_block(out * (STUMP + 1.1) + Vector3.UP * (rise - 0.125), Vector3(1.6, 0.25, 1.6), Color(0.55, 0.38, 0.2), a)
@@ -5551,7 +5551,7 @@ func _mini_sync() -> void:
 		ring.height = 0.02
 		mini_halo = _mesh(ring, _glow(Color(1.0, 0.85, 0.3)), Vector3(0, 1.25, 0), mini)
 		add_child(mini)
-		mini.global_position = player.global_position + Vector3(0.6, 0.0, 0.3)
+		mini.global_position = player.global_position + Vector3(0.35, 0.0, 0.15)
 	if mini != null:
 		mini.visible = wanted
 
@@ -5782,6 +5782,13 @@ func _mini_frame(delta: float) -> void:
 		if mini_pose != "":
 			mini_pose = ""
 		var goal := feet + flat * mini_spot
+		# walls stop him: cast from you to where he wants to be, and stay on your side
+		var wall := PhysicsRayQueryParameters3D.create(feet + Vector3(0, 0.4, 0), goal + Vector3(0, 0.4, 0), 1)
+		wall.exclude = [player.get_rid()]
+		var wall_hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(wall)
+		if not wall_hit.is_empty():
+			var back: Vector3 = wall_hit.normal * 0.18
+			goal = Vector3(wall_hit.position.x + back.x, feet.y, wall_hit.position.z + back.z)
 		goal.y = feet.y
 		# walls and posts stop him: if the way to you is blocked, he stands at the wall instead
 		var wall_q := PhysicsRayQueryParameters3D.create(feet + Vector3.UP * 0.3, goal + Vector3.UP * 0.3, 1)
@@ -5798,7 +5805,7 @@ func _mini_frame(delta: float) -> void:
 			away = Vector3.ZERO
 			_mini_react("wait")
 		# always following: he stays right beside you, never wandering off
-		mini_spot = Vector3(0.6, 0.0, 0.3)
+		mini_spot = Vector3(0.35, 0.0, 0.15)
 		var walking := away.length() > 0.08 and mini_pose == ""
 		if walking:
 			var step := minf(1.4 * delta, away.length())
@@ -5810,7 +5817,7 @@ func _mini_frame(delta: float) -> void:
 			mini_swing = 0.0
 			var toward := Vector3(eye.x - mini.global_position.x, 0, eye.z - mini.global_position.z)
 			mini.rotation.y = lerp_angle(mini.rotation.y, atan2(toward.x, toward.z), minf(delta * 3.0, 1.0))
-		var floor_y := _mini_floor(mini.global_position)
+		var floor_y := _mini_floor(feet)
 		if mini_fall != 0.0 or mini.global_position.y > floor_y + 0.02:
 			# let go in the air: he falls, and lands with a squash
 			mini_fall -= 9.8 * delta
