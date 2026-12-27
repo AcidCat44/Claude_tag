@@ -1000,6 +1000,20 @@ func run() -> void:
 	await ticks(60)
 	expect(game.mini.global_position.distance_to(was) > 0.3, "and he really walks about (%.2f m)" % game.mini.global_position.distance_to(was))
 	expect(game.CATEGORIES[5][0] == "PETS" and "MINI ME" in game.CATEGORIES[5][1] and not ("MINI ME" in game.CATEGORIES[3][1]), "mini me sits in his own PETS tab, not BACK")
+	# hanging off your hand
+	game.grips[0] = 1.0
+	game.hands[0].visible = true
+	game.hands[0].global_position = game.mini.global_position + Vector3(0, 0.2, 0)
+	await ticks(5)
+	expect(game.mini_held == 0, "grab him and he hangs on")
+	game.hands[0].global_position += Vector3(1.5, 0.6, 0)
+	await ticks(30)
+	expect(game.mini.global_position.distance_to(game.hands[0].global_position) < 0.6, "he stays hanging off the hand while you move (%.2f m)" % game.mini.global_position.distance_to(game.hands[0].global_position))
+	expect(absf(game.mini_ang) > 0.02, "and swings from it")
+	game.grips[0] = 0.0
+	await ticks(3)
+	expect(game.mini_held == -1, "let go and he drops")
+	game.hands[0].visible = false
 	game.worn = []
 	await ticks(5)
 	expect(not game.mini.visible, "take him off and he goes away")

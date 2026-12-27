@@ -465,6 +465,13 @@ var mini_greet_t := 0.0
 var mini_turn_acc := 0.0
 var mini_last_yaw := 0.0
 var mini_swing := 0.0
+var mini_halo: Node3D
+var mini_ang := 0.0
+var mini_ang_v := 0.0
+var mini_pivot_last := Vector3.ZERO
+var mini_fall := 0.0
+var mini_last_pos := Vector3.ZERO
+var mini_trail_t := 0.0
 var heart_clock := 8.0
 var mimic_chase_clock := 0.0
 var mimic_goal := Vector3.ZERO
@@ -5527,6 +5534,11 @@ func _mini_sync() -> void:
 		mini_talk = _text("", Vector3(0, 3.2, 0), mini, 0.009)
 		mini_talk.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		mini_talk.outline_size = 12
+		var ring := CylinderMesh.new()
+		ring.top_radius = 0.3
+		ring.bottom_radius = 0.3
+		ring.height = 0.02
+		mini_halo = _mesh(ring, _glow(Color(1.0, 0.85, 0.3)), Vector3(0, 1.25, 0), mini)
 		add_child(mini)
 		mini.global_position = player.global_position + Vector3(0.6, 0.0, 0.3)
 	if mini != null:
@@ -5552,6 +5564,7 @@ func _mini_release(hand: int) -> void:
 			mini_state = 2
 			mini_side = side
 			_mini_react("shoulder")
+			_mini_anim("flip", 0.6)
 			_buzz(hand, 0.3, 0.05)
 			return
 	mini_state = 0
@@ -5636,6 +5649,7 @@ func _mini_pose_frame(delta: float) -> void:
 	var squash := 1.0
 	var wave := false
 	var cower := false
+	var flip := false
 	if mini_anim != "":
 		mini_anim_t -= delta
 		var p := clampf(1.0 - mini_anim_t / mini_anim_len, 0.0, 1.0)
@@ -5653,6 +5667,9 @@ func _mini_pose_frame(delta: float) -> void:
 			"cower":
 				cower = true
 				squash = 0.6
+			"flip":
+				flip = true
+				mini.rotation.x = p * TAU
 		if mini_anim_t <= 0.0:
 			mini_anim = ""
 	if mini_pose == "sit":
@@ -5661,14 +5678,20 @@ func _mini_pose_frame(delta: float) -> void:
 		squash = minf(squash, 0.7)
 		tilt = 0.35
 	mini.global_position.y += lift
-	mini.rotation.z = tilt
+	var arms_up := cower or mini_held >= 0
+	if not flip:
+		mini.rotation.x = 0.0
+	mini.rotation.z = tilt + (mini_ang if mini_held >= 0 else 0.0)
+	if mini_halo:
+		mini_halo.rotation.y += delta * 2.0
+		mini_halo.position.y = 1.25 + sin(Time.get_ticks_msec() / 300.0) * 0.03
 	mini.scale = Vector3(0.4, 0.4 * squash, 0.4)
 	var left := mini.get_node_or_null("PawL") as Node3D
 	var right := mini.get_node_or_null("PawR") as Node3D
 	if left:
-		left.rotation = Vector3(-2.6 if cower else (mini_swing if not wave else 0.0), PI, 0)
+		left.rotation = Vector3(-2.6 if arms_up else (mini_swing if not wave else 0.0), PI, 0)
 	if right:
-		right.rotation = Vector3(-2.6 if cower else (-2.4 if wave else -mini_swing), PI, 0)
+		right.rotation = Vector3(-2.6 if arms_up else (-2.4 if wave else -mini_swing), PI, 0)
 
 func _mini_frame(delta: float) -> void:
 	if mini == null or not mini.visible:
@@ -5690,6 +5713,10 @@ func _mini_frame(delta: float) -> void:
 			mini_held = i
 			mini_state = 1
 			mini_pose = ""
+			mini_ang = 0.0
+			mini_ang_v = 0.0
+			mini_fall = 0.0
+			mini_pivot_last = hands[i].global_position + Vector3(0, -0.02, 0)
 			_mini_react("eep")
 			_buzz(i, 0.4, 0.06)
 		elif mini_held == i and grips[i] < 0.4:
@@ -5720,9 +5747,15 @@ func _mini_frame(delta: float) -> void:
 			mini_greet_t = 20.0
 			_mini_react("hi")
 	if mini_held >= 0:
+		# hanging off your hand by his arms: a pendulum that swings with the hand's motion
 		var hand := hands[mini_held]
-		mini.global_position = hand.global_position + Vector3(0, -0.02, 0)
-		var facing := Vector3(eye.x - mini.global_position.x, 0, eye.z - mini.global_position.z)
+		var pivot := hand.global_position + Vector3(0, -0.02, 0)
+		var hand_vel := (pivot - mini_pivot_last) / maxf(delta, 0.001)
+		mini_pivot_last = pivot
+		mini_ang_v += (-mini_ang * 14.0 - mini_ang_v * 2.2 - hand_vel.x * 0.9) * delta
+		mini_ang = clampf(mini_ang + mini_ang_v * delta, -1.2, 1.2)
+		mini.global_position = pivot + Basis(Vector3(0, 0, 1), mini_ang) * Vector3(0, -0.42, 0)
+		var facing := Vector3(eye.x - pivot.x, 0, eye.z - pivot.z)
 		mini.rotation.y = atan2(facing.x, facing.z)
 		mini_swing = 0.0
 	elif mini_state == 2:
@@ -5768,8 +5801,26 @@ func _mini_frame(delta: float) -> void:
 			var toward := Vector3(eye.x - mini.global_position.x, 0, eye.z - mini.global_position.z)
 			mini.rotation.y = lerp_angle(mini.rotation.y, atan2(toward.x, toward.z), minf(delta * 3.0, 1.0))
 		var floor_y := _mini_floor(mini.global_position)
-		mini.global_position.y = floor_y + (absf(sin(mini_step)) * 0.04 if walking else 0.0)
+		if mini_fall != 0.0 or mini.global_position.y > floor_y + 0.02:
+			# let go in the air: he falls, and lands with a squash
+			mini_fall -= 9.8 * delta
+			mini.global_position.y += mini_fall * delta
+			if mini.global_position.y <= floor_y:
+				mini.global_position.y = floor_y
+				if mini_fall < -3.0:
+					_mini_react("oof")
+				mini_fall = 0.0
+		else:
+			mini.global_position.y = floor_y + (absf(sin(mini_step)) * 0.04 if walking else 0.0)
 	_mini_pose_frame(delta)
+	# sparkles stream off him when he moves fast
+	var speed := mini.global_position.distance_to(mini_last_pos) / maxf(delta, 0.001)
+	mini_last_pos = mini.global_position
+	mini_trail_t -= delta
+	if speed > 1.0 and mini_trail_t <= 0.0:
+		mini_trail_t = 0.07
+		var spark := _ball(0.025, _glow(Color(1.0, 0.85, 0.3)), mini.global_position + Vector3(randf_range(-0.12, 0.12), randf_range(0.1, 0.5), randf_range(-0.12, 0.12)), self)
+		get_tree().create_timer(0.35).timeout.connect(spark.queue_free)
 	# speech bubbles fade by themselves; now and then he says something on his own
 	if mini_say_t > 0.0:
 		mini_say_t -= delta
