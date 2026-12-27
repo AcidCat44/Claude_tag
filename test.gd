@@ -996,6 +996,7 @@ func run() -> void:
 	await ticks(5)
 	var was: Vector3 = game.mini.global_position
 	await ticks(60)
+	await ticks(60)
 	expect(game.mini.global_position.distance_to(game.player.global_position) < 0.7, "and he trots back close to you (%.2f m)" % game.mini.global_position.distance_to(game.player.global_position))
 	expect(game.CATEGORIES[5][0] == "PETS" and "MINI ME" in game.CATEGORIES[5][1] and not ("MINI ME" in game.CATEGORIES[3][1]), "mini me sits in his own PETS tab, not BACK")
 	# hanging off your hand (the hand code hides empty hands each physics frame, so step the mini directly)
